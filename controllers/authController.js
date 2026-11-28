@@ -555,22 +555,22 @@ exports.signup = async (req, res) => {
     const normalizedPhone = String(phone).trim();
 
     // 🔒 RESTRICT ADMIN CREATION: Allow only ONE admin in the database
-    if (role === "admin") {
-      const existingAdmin = await User.findOne({ role: "admin" });
-      if (existingAdmin) {
-        return res.status(403).json({
-          success: false,
-          message: "Admin account already exists. Please login instead.",
-        });
-      }
+    // if (role === "admin") {
+    //   const existingAdmin = await User.findOne({ role: "admin" });
+    //   if (existingAdmin) {
+    //     return res.status(403).json({
+    //       success: false,
+    //       message: "Admin account already exists. Please login instead.",
+    //     });
+    //   }
 
-      if (!email) {
-        return res.status(400).json({
-          success: false,
-          message: "Email is required for admin signup.",
-        });
-      }
-    }
+    //   if (!email) {
+    //     return res.status(400).json({
+    //       success: false,
+    //       message: "Email is required for admin signup.",
+    //     });
+    //   }
+    // }
 
     // Check existing user by phone or email
     const existingUser = await User.findOne({
@@ -597,7 +597,7 @@ exports.signup = async (req, res) => {
     const userData = {
       phone: normalizedPhone,
       password: hash,
-      role,
+      role: role === "user" ? "user" : "rider",
       name: name || `${role}_${normalizedPhone.slice(-4)}`,
       email: email
         ? email.toLowerCase().trim()
@@ -1176,6 +1176,23 @@ exports.createAdmin = async (req, res) => {
       role: "admin",
       isEmailVerified: true,
     });
+
+    let firebaseToken = null;
+    try {
+      firebaseToken = await exports.createFirebaseToken(
+        admin._id.toString(),
+        admin?.role,
+      );
+
+      await User.findOneAndUpdate(
+    { _id: admin._id }, // Yahan user._id use karein
+    { firebaseToken },
+    { new: true } // Updated document wapas lene ke liye
+  );
+    } catch (e) {
+      console.error("Firebase custom token error:", e);
+      // login fail nahi karna, sirf chat ke liye token missing hoga
+    }
 
     return res.json({ success: true, admin });
   } catch (err) {

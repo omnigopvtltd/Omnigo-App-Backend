@@ -140,7 +140,7 @@ router.delete("/location/delete/:userId", deleteUserLocation);
 // ======================================================
 router.post(
   "/admin",
-  // auth,
+  auth,
   // authorizeRoles("superadmin"),
   createAdmin
 );
