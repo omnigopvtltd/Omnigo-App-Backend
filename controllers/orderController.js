@@ -325,6 +325,7 @@ exports.calculateDeliveryFee = async (req, res) => {
       // formattedItems.length > 0 &&
       // formattedItems.every((item) => item.orderFrom === "grocery" || item.orderFrom === "pharmacy");
 
+      console.log("vendor", vendor);
       const [vendorLat, vendorLng] = matchedBranch.location.coordinates;
       validVendorStops.push({
         vendorId: vendor._id,
@@ -1486,6 +1487,7 @@ exports.cancelOrderByVendor = async (req, res) => {
 
     // SCENARIO 1: Single Vendor / Single Stop Order
     if (totalStops <= 1) {
+      console.log("1 order", totalStops);
       order.status = "cancelled";
       order.cancellationReason = cancellationReason;
       if (targetStop) {
@@ -1496,9 +1498,12 @@ exports.cancelOrderByVendor = async (req, res) => {
         //   order.distanceKm = Number(order.distanceKm) - Number(targetStop.distanceKm || 0);
       }
       isFullOrderCancelled = true;
+      console.log("order" , order)
     }
     // SCENARIO 2: Multi-Vendor Order
     else {
+      console.log("more order", totalStops);
+
       const newDeliveryFee =
         Number(order.deliveryFee) - Number(targetStop.deliveryFee || 0);
       const newDistanceKm =
@@ -1506,50 +1511,24 @@ exports.cancelOrderByVendor = async (req, res) => {
       const newTaxAmountOfRider =
         (Number(order.salesAndServiceTaxForRider) / 100) * newDeliveryFee;
       const newRiderAmount = newDeliveryFee - newTaxAmountOfRider;
-    
+
       // 1. Mark target vendor stop as cancelled
       targetStop.status = "cancelled";
       targetStop.cancellationReason = cancellationReason;
       order.deliveryFee = newDeliveryFee >= 0 ? newDeliveryFee : 0;
       order.distanceKm = newDistanceKm >= 0 ? newDistanceKm : 0;
-
+      console.log("Target Stop", targetStop);
+      
       // 2. Identify cancelled vendors and their business types
       const cancelledStops = order.stops.filter((stop) =>
         ["cancelled", "rejected_by_vendor"].includes(stop.status),
-      );
-
-      const cancelledVendorIds = cancelledStops.map((stop) =>
-        stop.vendorId.toString(),
-      );
-      const cancelledBusinessTypes = cancelledStops.map((stop) =>
-        (stop.businessType || "").toLowerCase().replace(/[\s-_]/g, ""),
-      );
-
-      // 3. Remove items associated with cancelled vendors/business types
-      const initialItemCount = order.items.length;
-      order.items = order.items.filter((item) => {
-        const itemVendorId = item.vendorId ? item.vendorId.toString() : null;
-        const itemOrderFromRaw = item.category || item.orderFrom || "";
-        const itemOrderFromNormalized = itemOrderFromRaw
-          .toLowerCase()
-          .replace(/[\s-_]/g, "");
-
-        let isCancelled = false;
-
-        if (itemVendorId) {
-          isCancelled = cancelledVendorIds.includes(itemVendorId);
-        } else {
-          isCancelled = cancelledBusinessTypes.some(
-            (type) => type && itemOrderFromNormalized.includes(type),
-          );
-        }
-
-        console.log(
-          `🛒 [LOG] Checking Item: "${item.name}" | orderFrom: "${itemOrderFromRaw}" | normalized: "${itemOrderFromNormalized}" | Is Cancelled: ${isCancelled}`,
-        );
-
-        return !isCancelled;
-      });// 3. Remove items associated with cancelled vendors/business types
+    );
+    
+    const cancelledVendorIds = cancelledStops.map((stop) =>
+      stop.vendorId.toString(),
+  );
+  
+  // 3. Remove items associated with cancelled vendors/business types
       order.items = order.items.filter((item) => {
         const itemVendorId = item.vendorId ? item.vendorId.toString() : null;
         const itemCategoryRaw = (item.category || item.orderFrom || "")
@@ -1557,29 +1536,41 @@ exports.cancelOrderByVendor = async (req, res) => {
           .replace(/[\s-_]/g, "");
 
         if (itemVendorId) {
+          const cancelledVendor = cancelledVendorIds.includes(itemVendorId);
+          console.log("Cancelled Vendor",cancelledVendor);
           return !cancelledVendorIds.includes(itemVendorId);
         }
 
-        // Fallback if item.vendorId is not stored on the order item:
-        // match stop's businessType against item category/orderFrom
         const matchesCancelledStopType = cancelledStops.some((stop) => {
           const stopType = (stop.businessType || "")
             .toLowerCase()
             .replace(/[\s-_]/g, "");
           if (!stopType) return false;
-          if (stopType === "grocery" || stopType === "mart") {
+
+          if (stopType.includes("grocery") || stopType.includes("mart")) {
             return (
               itemCategoryRaw.includes("grocery") ||
               itemCategoryRaw.includes("mart")
             );
           }
-          if (stopType === "pharmacy") {
+          if (stopType.includes("pharmacy") || stopType.includes("medicine")) {
             return (
               itemCategoryRaw.includes("pharmacy") ||
               itemCategoryRaw.includes("medicine")
             );
           }
-          return itemCategoryRaw.includes(stopType);
+          if (stopType.includes("fastfood") || stopType.includes("restaurant")) {
+            return (
+              itemCategoryRaw.includes("fastfood") ||
+              itemCategoryRaw.includes("restaurant") ||
+              stopType.includes(itemCategoryRaw)
+            );
+          }
+
+          return (
+            itemCategoryRaw.includes(stopType) ||
+            stopType.includes(itemCategoryRaw)
+          );
         });
 
         return !matchesCancelledStopType;
@@ -1592,7 +1583,8 @@ exports.cancelOrderByVendor = async (req, res) => {
 
       if (allStopsCancelled || order.items.length === 0) {
         order.status = "cancelled";
-        order.cancellationReason = "All vendor stops or items cancelled";
+        order.cancellationReason =
+          cancellationReason || "All vendor stops or items cancelled";
         isFullOrderCancelled = true;
       } else {
         // 5. Recalculate subtotal, user tax, rider fee/tax, and totalAmount accurately
@@ -1631,15 +1623,9 @@ exports.cancelOrderByVendor = async (req, res) => {
           ).toFixed(2),
         );
 
-        // 6. GROCERY AUTO-CONFIRMATION CHECK
+        // 6. GROCERY / MART / PHARMACY AUTO-CONFIRMATION CHECK
         const activeStops = order.stops.filter(
           (stop) => !["cancelled", "rejected_by_vendor"].includes(stop.status),
-        );
-
-        activeStops.forEach((s) =>
-          console.log(
-            `   - Active Stop: ${s.businessName} | Type: ${s.businessType}`,
-          ),
         );
 
         const onlyActiveStopsAreGrocery = activeStops.every((stop) => {
@@ -1647,6 +1633,7 @@ exports.cancelOrderByVendor = async (req, res) => {
           return (
             type.includes("mart") ||
             type.includes("grocery") ||
+            type.includes("medicine") ||
             type.includes("pharmacy")
           );
         });
@@ -1658,19 +1645,15 @@ exports.cancelOrderByVendor = async (req, res) => {
             cat.includes("mart") ||
             cat.includes("pharmacy") ||
             cat.includes("medicine")
-            // cat.includes("fastfood") === false
           );
         });
 
-        // Auto confirm if only Grocery/Mart remains
-        if (onlyActiveStopsAreGrocery && remainingItemsAreGrocery) {
+        if (onlyActiveStopsAreGrocery || remainingItemsAreGrocery) {
           order.status = "ready";
-          order.cancellationReason =
-            "Vendor stop cancelled; remaining Grocery items auto-confirmed";
-        } else {
-          order.status = order.status;
         }
+        
       }
+      console.log("order", order);
     }
 
     await order.save();
