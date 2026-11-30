@@ -89,6 +89,125 @@ function calculateFeeFromKm(distanceKm) {
   return Math.round(baseRate + extraKm * perKmRate);
 }
 
+// ==========================================
+// Weather (Open-Meteo Cached) & Peak Hours Helper
+// ==========================================
+let cachedChakwalWeather = {
+  isBadWeather: false,
+  reason: "",
+  fetchedAt: 0,
+};
+
+const WEATHER_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes cache
+const BAD_WEATHER_CODES = new Set([
+  45, 48, // Fog
+  51, 53, 55, // Drizzle
+  61, 63, 65, // Rain
+  71, 73, 75, 77, // Snow / Sleet
+  80, 81, 82, // Rain showers
+  95, 96, 99, // Thunderstorm / Hail
+]);
+
+async function checkChakwalBadWeather() {
+  const now = Date.now();
+  if (now - cachedChakwalWeather.fetchedAt < WEATHER_CACHE_TTL_MS) {
+    return cachedChakwalWeather;
+  }
+
+  try {
+    const weatherUrl =
+      "https://api.open-meteo.com/v1/forecast?latitude=32.9328&longitude=72.8630&current=precipitation,rain,showers,weather_code,wind_speed_10m&timezone=Asia%2FKarachi";
+    const { data } = await axios.get(weatherUrl, { timeout: 3000 });
+    const current = data?.current || {};
+
+    const code = Number(current.weather_code ?? 0);
+    const rain = Number(current.rain ?? 0);
+    const showers = Number(current.showers ?? 0);
+    const precipitation = Number(current.precipitation ?? 0);
+    const windSpeed = Number(current.wind_speed_10m ?? 0);
+
+    const isBad =
+      BAD_WEATHER_CODES.has(code) ||
+      rain > 0 ||
+      showers > 0 ||
+      precipitation > 0 ||
+      windSpeed >= 35;
+
+    cachedChakwalWeather = {
+      isBadWeather: isBad,
+      reason: isBad ? "Bad Weather" : "",
+      fetchedAt: now,
+    };
+  } catch (err) {
+    console.warn("Weather API fallback (normal weather assumed):", err.message);
+  }
+
+  return cachedChakwalWeather;
+}
+
+function checkPakistanPeakHours() {
+  // Pakistan Standard Time (Asia/Karachi) mein exact hour & minute nikalein
+  const pkString = new Date().toLocaleString("en-US", {
+    timeZone: "Asia/Karachi",
+    hour12: false,
+  });
+  const timePart = pkString.split(", ")[1] || "00:00:00";
+  const [hourStr, minStr] = timePart.split(":");
+  const totalMinutes = Number(hourStr) * 60 + Number(minStr);
+
+  // Lunch Peak: 12:00 PM (780) - 2:00 PM (900)
+  const isLunchPeak = totalMinutes >= 12 * 60 && totalMinutes <= 14 * 60;
+  // Dinner Peak: 8:00 PM (1170) - 10:00 PM (1350)
+  // const isDinnerPeak = totalMinutes >= 20 * 60 && totalMinutes <= 22 * 60;
+const isDinnerPeak = totalMinutes >= 0 && totalMinutes <= 1 * 60 + 30;
+  return {
+    isPeakHour: isLunchPeak || isDinnerPeak,
+    reason: isLunchPeak || isDinnerPeak ? "Peak Hours" : "",
+  };
+}
+
+async function applyDeliverySurge(baseDeliveryFee) {
+  const [weatherStatus, peakStatus] = await Promise.all([
+    checkChakwalBadWeather(),
+    Promise.resolve(checkPakistanPeakHours()),
+  ]);
+
+  const isSurgeApplied = weatherStatus.isBadWeather || peakStatus.isPeakHour;
+  if (!isSurgeApplied) {
+    return {
+      baseDeliveryFee,
+      surgePercentage: 0,
+      surgeAmount: 0,
+      finalDeliveryFee: baseDeliveryFee,
+      isSurgeApplied: false,
+      surgeReason: "",
+    };
+  }
+
+  const surgePercentage = 8;
+  const surgeAmount = Math.round((surgePercentage / 100) * baseDeliveryFee);
+  console.log(surgeAmount)
+  const finalDeliveryFee = baseDeliveryFee + surgeAmount;
+
+  let surgeReason = "";
+  if (weatherStatus.isBadWeather && peakStatus.isPeakHour) {
+    surgeReason = "Peak Hours & Bad Weather";
+  } else if (weatherStatus.isBadWeather) {
+    surgeReason = weatherStatus.reason;
+  } else {
+    surgeReason = peakStatus.reason;
+  }
+
+  return {
+    baseDeliveryFee,
+    surgePercentage,
+    surgeAmount,
+    finalDeliveryFee,
+    isSurgeApplied: true,
+    surgeReason,
+  };
+}
+
 /**
  * Single Google Routes API Call for Single OR Multi-Stop Route
  * Exact Google Maps Web jaisa distance aur live traffic time deta hai
@@ -362,6 +481,10 @@ exports.calculateDeliveryFee = async (req, res) => {
       userLng,
     );
 
+    // 5b. Apply 8% Surge if Bad Weather OR Peak Hours
+    const surgeInfo = await applyDeliverySurge(routeSummary.deliveryFee);
+    const effectiveDeliveryFee = surgeInfo.finalDeliveryFee;
+
     const stops = routeSummary.stops.map(
       ({ lat, lng, estimatedTime, ...rest }) => rest,
     );
@@ -385,12 +508,15 @@ exports.calculateDeliveryFee = async (req, res) => {
 
     const subtotalWithTax =
       (Number(salesAndServiceTaxForUser) / 100) * subtotal;
+
     const totalAmount =
       subtotal + subtotalWithTax + Number(routeSummary.deliveryFee) - discount;
 
+   // Rider ko bhi surge-adjusted delivery fee ka 75% milega (25% platform tax ke baad)
     const riderAmountTax =
-      (Number(salesAndServiceTaxForRider) / 100) * routeSummary.deliveryFee;
-    const riderAmount = routeSummary.deliveryFee - riderAmountTax;
+      (Number(salesAndServiceTaxForRider) / 100) * effectiveDeliveryFee;
+    const riderAmount = Number((effectiveDeliveryFee - riderAmountTax).toFixed(2));
+
     console.log(
       "Rider Amount:",
       salesAndServiceTaxForRider,
@@ -403,6 +529,10 @@ exports.calculateDeliveryFee = async (req, res) => {
       distanceKm: routeSummary.distanceKm,
       estimatedTime: routeSummary.estimatedTime,
       deliveryFee: routeSummary.deliveryFee,
+      isSurgeApplied: surgeInfo.isSurgeApplied,
+      surgePercentage: surgeInfo.surgePercentage,
+      surgeAmount: surgeInfo.surgeAmount,
+      surgeReason: surgeInfo.surgeReason,
       subtotal,
       salesAndServiceTaxForUser,
       taxAmountOfUser: subtotalWithTax,
@@ -430,6 +560,10 @@ exports.createOrder = async (req, res) => {
       addressId,
       countedStops,
       subTotal,
+      isSurgeApplied,
+      surgePercentage,
+      surgeAmount,
+      surgeReason,
       paymentMethod,
       promoDiscount,
       instructions,
@@ -632,6 +766,10 @@ exports.createOrder = async (req, res) => {
       paymentMethod,
       paymentStatus: "pending",
       subtotal: Number(subTotal) || subtotal || 0,
+      isSurgeApplied,
+      surgePercentage,
+      surgeAmount,
+      surgeReason,
       deliveryFee: Number(deliveryFee) || deliveryFee || 0,
       distanceKm: Number(distanceKm) || distanceKm || 0,
       estimatedTime: estimatedTime || "",

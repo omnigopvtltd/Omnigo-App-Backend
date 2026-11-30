@@ -555,13 +555,12 @@ exports.createQuickOrder = async (req, res) => {
     }
     if (!results) results = await Promise.all(parsed.items.map((it) => searchCandidates(it, { category })));
 
+    const isPharmacy = category === "pharmacy" || category === "medicine";
+
     const requests = parsed.items.map((it, i) => {
       const r = results[i];
       const found = r.cards.length > 0;
-      const rxRequired =
-        category === "pharmacy" || category === "medicine"
-          ? r.cards.some((c) => Boolean(c.isRxRequired))
-          : false;
+       const rxRequired = isPharmacy && !file && r.cards.some((c) => Boolean(c.isRxRequired));
 
       return {
         requestId: `r${i + 1}`, requestedName: it.name, quantity: it.quantity, size: it.size || "",

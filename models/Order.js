@@ -346,6 +346,11 @@ const orderSchema = new mongoose.Schema(
       default: "PKR",
     },
 
+    isSurgeApplied: { type: Boolean, default: false },
+    surgeReason: { type: String, default: "" },
+surgePercentage: {type: Number, default: 0},
+surgeAmount: {type: Number, default: 0},
+
     // Live Navigation & Route Geometry (For OSRM / Mapbox Flutter Polylines)
     routingMetrics: {
       totalDistanceKm: { type: Number, default: 0 },
