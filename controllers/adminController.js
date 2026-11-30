@@ -19,8 +19,11 @@ exports.globalSearch = async (req, res) => {
 
     const regex = new RegExp(q, "i");
 
-    const [orders, riders, vendors] = await Promise.all([
+    const [orders, customer,  riders, vendors] = await Promise.all([
       Order.find({ $or: [{ orderId: regex }, { "customer.name": regex }] })
+        .limit(5)
+        .lean(),
+      User.find({ role: "user", $or: [{ name: regex }, { phone: regex }] })
         .limit(5)
         .lean(),
       User.find({ role: "rider", $or: [{ name: regex }, { phone: regex }] })
@@ -31,7 +34,7 @@ exports.globalSearch = async (req, res) => {
 
     return res.json({
       success: true,
-      results: { orders, riders, vendors },
+      results: { orders, customer, riders, vendors },
     });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
@@ -284,7 +287,7 @@ exports.globalSearch = async (req, res) => {
 //   }
 // };
 
-// GET /api/
+// GET /api/admin
 exports.getAdmin = async (req, res) => {
   try {
     // const { id } = req.params;
@@ -314,7 +317,7 @@ exports.updateProfile = async (req, res) => {
 
     if (name) user.name = name;
     if (phone) user.phone = phone;
-    if (avatarUrl) user.avatarUrl = avatarUrl;
+    if (avatarUrl) user.profilePicture = avatarUrl;
 
     if (newPassword) {
       if (!currentPassword) {
