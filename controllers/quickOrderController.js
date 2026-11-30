@@ -430,7 +430,7 @@ const { searchCandidates, searchProducts, explainMatch, catalogStats, waitlistKe
 const { priceSelection, PricingError, lineTotal, sumTotals, clampQty, lineKey } = require("../utils/pricing");
 
 // const DELIVERY_FEE = Number(process.env.DELIVERY_FEE || 200);               // PKR
-const CATEGORIES = ["food", "mart", "pharmacy", "grocery"];
+const CATEGORIES = ["food", "mart", "pharmacy", "grocery", "medicine"];
 const LOCAL_FIRST = process.env.AI_TEXT_LOCAL_FIRST === "true";             // saade text orders AI ke baghair (0 tokens). Default OFF
 
 class HttpError extends Error {
