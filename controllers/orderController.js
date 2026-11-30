@@ -1596,6 +1596,14 @@ exports.cancelOrderByVendor = async (req, res) => {
         order.subtotal = Number(recalculatedSubtotal.toFixed(2));
 
         const taxPercent = Number(order.salesAndServiceTaxForUser) || 0;
+
+        if (Number(recalculatedSubtotal) >= 1 && Number(recalculatedSubtotal) <= 1000) {
+      taxPercent = 5;
+    } else if (Number(recalculatedSubtotal) >= 1001 && Number(recalculatedSubtotal) <= 2000) {
+      taxPercent = 4;
+    } else {
+      taxPercent = 3;
+    }
         const newUserTax = Number(
           ((taxPercent / 100) * order.subtotal).toFixed(2),
         );
