@@ -558,13 +558,24 @@ exports.createQuickOrder = async (req, res) => {
     const requests = parsed.items.map((it, i) => {
       const r = results[i];
       const found = r.cards.length > 0;
+      const rxRequired =
+        category === "pharmacy" || category === "medicine"
+          ? r.cards.some((c) => Boolean(c.isRxRequired))
+          : false;
+
       return {
         requestId: `r${i + 1}`, requestedName: it.name, quantity: it.quantity, size: it.size || "",
-        status: found ? "FOUND" : "NOT_AVAILABLE", exactMatch: r.hasExact, crossCategory: r.crossCategory,
-        message: found ? null : `Sorry, "${it.name}" is not available yet. We've saved your request and will notify you as soon as it's available, InshaAllah.`,
-        products: r.cards,
+        status: found ? "FOUND" : "NOT_AVAILABLE", exactMatch: r.hasExact, crossCategory: r.crossCategory, requiresPrescription: rxRequired,
+        message: !found
+          ? `Sorry, "${it.name}" is not available yet. We've saved your request and will notify you as soon as it's available, InshaAllah.`
+          : rxRequired
+            ? `"${it.name}" ke liye doctor ki prescription slip zaroori hai. Kripya prescription photo share karein.`
+            : null,
+        products: rxRequired ? [] : r.cards,
       };
     });
+
+    const prescriptionRequired = requests.some((r) => r.requiresPrescription);
 
     // wishlist: nahi mila => subscribe (notification), brand-alag mila => sirf demand
     await Promise.all(parsed.items.map((it, i) => {
@@ -576,7 +587,12 @@ exports.createQuickOrder = async (req, res) => {
     return res.json({
       success: true,
       data: {
-        requests, customerNotes: parsed.customerNotes || "", parsedBy: parsed.parsedBy, category,
+        requests,
+        prescriptionRequired,
+        prescriptionMessage: prescriptionRequired
+          ? "Kuch selected pharmacy items ke liye doctor ki prescription slip required hai. Prescription image bhejein taake slip ke items match karke select kiye ja sakein."
+          : null,
+        customerNotes: parsed.customerNotes || "", parsedBy: parsed.parsedBy, category,
         summary: { requested: requests.length, found: requests.filter((r) => r.status === "FOUND").length, notAvailable: requests.filter((r) => r.status === "NOT_AVAILABLE").length },
       },
     });
