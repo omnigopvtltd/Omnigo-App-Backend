@@ -6,7 +6,7 @@ const {
   getRecentSearches,
   removeRecentSearch,
   clearAllRecentSearches,
-} = require(".../../controllers/v1/searchController");
+} = require("../../controllers/v1/searchController");
 const auth = require("../../middleware/authMiddleware");
 
 // Optional Auth middleware helper
