@@ -12,7 +12,7 @@ const {
   // markNotificationsRead,
   // createAndSendNotification,
 } = require("../../controllers/v1/adminController");
-const { getNotifications, markNotificationsRead, markAllNotificationsRead } = require("../utils/sendNotification");
+const { getNotifications, markNotificationsRead, markAllNotificationsRead } = require("../../utils/sendNotification");
 router.get("/search", auth, role("admin"), globalSearch);
 // router.post("/send-notifications", createAndSendNotification);
 router.get("/notifications", auth, getNotifications);
