@@ -155,7 +155,7 @@ function checkPakistanPeakHours() {
   const [hourStr, minStr] = timePart.split(":");
   const totalMinutes = Number(hourStr) * 60 + Number(minStr);
 
-  // Lunch Peak: 12:00 PM (780) - 2:00 PM (900)
+  // Lunch Peak: 12:00 PM (780) - 2:00 PM (900) 14
   const isLunchPeak = totalMinutes >= 12 * 60 && totalMinutes <= 17 * 60;
   // Dinner Peak: 8:00 PM (1170) - 10:00 PM (1350)
   // const isDinnerPeak = totalMinutes >= 20 * 60 && totalMinutes <= 22 * 60;
@@ -528,7 +528,7 @@ exports.calculateDeliveryFee = async (req, res) => {
       success: true,
       distanceKm: routeSummary.distanceKm,
       estimatedTime: routeSummary.estimatedTime,
-      deliveryFee: routeSummary.deliveryFee,
+      deliveryFee: routeSummary.deliveryFee + (surgeInfo.isSurgeApplied ? surgeInfo.surgeAmount : 0),
       isSurgeApplied: surgeInfo.isSurgeApplied,
       surgePercentage: surgeInfo.surgePercentage,
       surgeAmount: surgeInfo.surgeAmount,
