@@ -121,3 +121,45 @@ exports.skipAppFeedback = async (req, res) => {
     return res.status(500).json({ success: false, message: err.message });
   }
 };
+
+
+// ========================================================
+// 1. GET APP FEEDBACKS (ADMIN)
+// ========================================================
+exports.getAppFeedbacks = async (req, res) => {
+  try {
+
+    const { page = 1, limit = 10 } = req.query;
+
+    const adminId = req.user.id || req.user._id;
+    const role = req.user.role || req.user.userRole;
+
+    // Only Admins can access this endpoint
+    if (role !== "admin") {
+      return res.status(403).json({ success: false, message: "Access denied. Admins only." });
+    }
+    
+    const admin = await User.findById(adminId);
+
+    if (!admin) {
+      return res.status(404).json({ success: false, message: "Admin not found" });
+    }
+
+    const feedbacks = await AppFeedback.find()
+    .sort({ createdAt: -1 })
+    .limit(Number(limit))
+    .skip((Number(page) - 1) * Number(limit));
+
+    return res.status(200).json({
+      success: true,
+      count: feedbacks.length,
+      page: Number(page),
+      limit: Number(limit),
+      data: feedbacks
+    });
+  } catch (err) {
+    console.error("GET APP FEEDBACKS ERROR:", err);
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+     
