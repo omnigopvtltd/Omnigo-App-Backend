@@ -145,6 +145,8 @@ exports.getAppFeedbacks = async (req, res) => {
       return res.status(404).json({ success: false, message: "Admin not found" });
     }
 
+    const totalFeedbacks = await AppFeedback.find()
+
     const feedbacks = await AppFeedback.find()
     .sort({ createdAt: -1 })
     .limit(Number(limit))
@@ -152,7 +154,7 @@ exports.getAppFeedbacks = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      count: feedbacks.length,
+      count: totalFeedbacks.length,
       page: Number(page),
       limit: Number(limit),
       data: feedbacks
