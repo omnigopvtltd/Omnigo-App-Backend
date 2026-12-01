@@ -61,6 +61,7 @@ app.use("/uploads", express.static(effectiveUploadDir));
 //  static uploads
 // app.use("/uploads", express.static(path.join(__dirname, "uploads")));
 
+const API_PREFIX_V1 = "/api/v1";
 
 // ================= ROUTES =================
 app.use("/api/config", require("./routes/appConfigRoutes"));
@@ -119,6 +120,47 @@ app.use("/api/calls", require("./routes/callRoutes"));
 app.use("/api/search", require("./routes/searchRoutes"));
 // app.use("/api/notifications", require("./routes/notificationRoutes"));
 app.use("/api/cms", require("./routes/cmsRoutes"));
+
+// =============================================
+// API Versioning Routes
+// =============================================
+app.use(`${API_PREFIX_V1}/admin`, require("./routes/v1/adminRoutes"));
+app.use(`${API_PREFIX_V1}/settings`, require("./routes/v1/adminSettingsRoutes"));
+app.use(`${API_PREFIX_V1}/config`, require("./routes/v1/appConfigRoutes"));
+app.use(`${API_PREFIX_V1}/app-feedback`, require("./routes/v1/appFeedbackRoutes"));
+app.use(`${API_PREFIX_V1}/auth`, require("./routes/v1/authRoutes"));
+app.use(`${API_PREFIX_V1}/calls`, require("./routes/v1/callRoutes"));
+app.use(`${API_PREFIX_V1}/campaigns`, require("./routes/v1/campaignRoutes"));
+app.use(`${API_PREFIX_V1}/cart`, require("./routes/v1/cartRoutes"));
+app.use(`${API_PREFIX_V1}/main-category`, require("./routes/v1/categoryRoutes"));
+app.use(`${API_PREFIX_V1}/chat`, require("./routes/v1/chatRoutes"));
+app.use(`${API_PREFIX_V1}/cms`, require("./routes/v1/cmsRoutes"));
+app.use(`${API_PREFIX_V1}/coupons`, require("./routes/v1/couponRoutes"));
+app.use(`${API_PREFIX_V1}/deals`, require("./routes/v1/dealRoutes"));
+app.use(`${API_PREFIX_V1}/feedback`, require("./routes/v1/feedbackRoutes"));
+app.use(`${API_PREFIX_V1}/finance`, require("./routes/v1/financeRoutes"));
+app.use(`${API_PREFIX_V1}/categories`, require("./routes/v1/foodCategoryRoutes"));
+app.use(`${API_PREFIX_V1}/homeChefs`, require("./routes/v1/homeChefRoutes"));
+app.use(`${API_PREFIX_V1}/location`, require("./routes/v1/locationRoutes"));
+app.use(`${API_PREFIX_V1}/onboarding`, require("./routes/v1/onboardingRoutes"));
+app.use(`${API_PREFIX_V1}/orders`, require("./routes/v1/orderRoutes"));
+app.use(`${API_PREFIX_V1}/payments`, require("./routes/v1/paymentRoutes"));
+app.use(`${API_PREFIX_V1}/products`, require("./routes/v1/productRoutes"));
+app.use(`${API_PREFIX_V1}/quick-orders`, require("./routes/v1/quickOrderRoutes"));
+app.use(`${API_PREFIX_V1}/restaurantReviews`, require("./routes/v1/restaurantReviewsRoutes"));
+app.use(`${API_PREFIX_V1}/restaurants`, require("./routes/v1/restaurantRoutes"));
+app.use(`${API_PREFIX_V1}/riders/orders`, require("./routes/riderOrderFlowRoutes"));
+app.use(`${API_PREFIX_V1}/riders`, require("./routes/v1/riderRoutes"));
+app.use(`${API_PREFIX_V1}/riders/sessions`, require("./routes/v1/riderSessionRoutes"));
+app.use(
+  `${API_PREFIX_V1}/riders/verification`,
+  require("./routes/v1/riderVerificationRoutes"),
+);
+app.use(`${API_PREFIX_V1}/riders/wallet`, require("./routes/riderWalletRoutes"));
+app.use(`${API_PREFIX_V1}/search`, require("./routes/v1/searchRoutes"));
+app.use(`${API_PREFIX_V1}/transactions`, require("./routes/v1/transactionRoutes"));
+app.use(`${API_PREFIX_V1}/vendors`, require("./routes/v1/vendorRoutes"));
+app.use(`${API_PREFIX_V1}/wishlist`, require("./routes/v1/wishlistRoutes"));
 
 // Fast Food //
 // app.use("/api", categoryRoutes);
