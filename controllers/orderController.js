@@ -509,8 +509,9 @@ exports.calculateDeliveryFee = async (req, res) => {
     const subtotalWithTax =
       (Number(salesAndServiceTaxForUser) / 100) * subtotal;
 
+      const deliveryFeeWithSurge = routeSummary.deliveryFee + (surgeInfo.isSurgeApplied ? surgeInfo.surgeAmount : 0);
     const totalAmount =
-      subtotal + subtotalWithTax + Number(routeSummary.deliveryFee) - discount;
+      subtotal + subtotalWithTax + deliveryFeeWithSurge - discount;
 
    // Rider ko bhi surge-adjusted delivery fee ka 75% milega (25% platform tax ke baad)
     const riderAmountTax =
@@ -528,7 +529,7 @@ exports.calculateDeliveryFee = async (req, res) => {
       success: true,
       distanceKm: routeSummary.distanceKm,
       estimatedTime: routeSummary.estimatedTime,
-      deliveryFee: routeSummary.deliveryFee + (surgeInfo.isSurgeApplied ? surgeInfo.surgeAmount : 0),
+      deliveryFee: deliveryFeeWithSurge,
       isSurgeApplied: surgeInfo.isSurgeApplied,
       surgePercentage: surgeInfo.surgePercentage,
       surgeAmount: surgeInfo.surgeAmount,
