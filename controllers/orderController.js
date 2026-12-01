@@ -156,7 +156,7 @@ function checkPakistanPeakHours() {
   const totalMinutes = Number(hourStr) * 60 + Number(minStr);
 
   // Lunch Peak: 12:00 PM (780) - 2:00 PM (900)
-  const isLunchPeak = totalMinutes >= 12 * 60 && totalMinutes <= 14 * 60;
+  const isLunchPeak = totalMinutes >= 12 * 60 && totalMinutes <= 17 * 60;
   // Dinner Peak: 8:00 PM (1170) - 10:00 PM (1350)
   // const isDinnerPeak = totalMinutes >= 20 * 60 && totalMinutes <= 22 * 60;
 const isDinnerPeak = totalMinutes >= 0 && totalMinutes <= 1 * 60 + 30;
