@@ -1,37 +1,6 @@
-// const express = require("express");
-// const router = express.Router();
-// const {
-//   checkAppVersion,
-//   updateAppVersionConfig
-// } = require("../controllers/appConfigController");
-
-
-// // Route example
-// router.get("/app/version-check", checkAppVersion);
-// router.post("/app/app-version", updateAppVersionConfig);
-
-// module.exports = router;
-
-// // {
-// //   "appType": "user",
-// //   "latestVersion": "1.1.0",
-// //   "minRequiredVersion": "1.0.0",
-// //   "updateTitle": "New UI & Performance Fixes",
-// //   "updateMessage": "We added new features and improved performance. Please update for a better experience."
-// // }
-
-// // {
-// //   "appType": "user",
-// //   "latestVersion": "1.1.0",
-// //   "minRequiredVersion": "1.1.0",
-// //   "forceUpdateMessage": "This version includes critical updates. You must update to continue using the app."
-// // }
-
-
-////////////////////////////////////////////////////////////////////
 
 const express = require("express");
-const rateLimit = require("express-rate-limit"); // npm i express-rate-limit
+const rateLimit = require("express-rate-limit"); 
 const router = express.Router();
 const auth = require("../middleware/authMiddleware");
 const role = require("../middleware/rolemiddleware");
@@ -67,3 +36,18 @@ module.exports = router;
 //   GET /api/v1/app/version-check
 //   PUT /api/v1/admin/app-config
 // Never rename or remove these URLs or response keys once an app is published.
+
+// // {
+// //   "appType": "user",
+// //   "latestVersion": "1.1.0",
+// //   "minRequiredVersion": "1.0.0",
+// //   "updateTitle": "New UI & Performance Fixes",
+// //   "updateMessage": "We added new features and improved performance. Please update for a better experience."
+// // }
+
+// // {
+// //   "appType": "user",
+// //   "latestVersion": "1.1.0",
+// //   "minRequiredVersion": "1.1.0",
+// //   "forceUpdateMessage": "This version includes critical updates. You must update to continue using the app."
+// // }

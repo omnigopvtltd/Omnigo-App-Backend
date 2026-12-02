@@ -47,7 +47,7 @@ const transporter = nodemailer.createTransport({
 
 exports.generateToken = (vendor) => {
   return jwt.sign({ id: vendor._id, role: "vendor" }, process.env.JWT_SECRET, {
-    expiresIn: "7d",
+    expiresIn: "30d",
   });
 };
 
@@ -2448,12 +2448,18 @@ exports.getAllVendors = async (req, res) => {
       };
     }
 
-    // Default: Fetches all vendors matching filters (or all vendors if filters are empty)
-    const vendors = await Vendor.find(filter)
-      .select(
-        "businessName logo coverImage businessType rating businessDesicription description",
-      )
-      .sort({ createdAt: -1 });
+    const excludedVendors = [/^Omnigo Pharmacy$/i, /^Omnigo Mart$/i];
+
+const queryFilter = {
+  ...filter,
+  businessName: { $nin: excludedVendors },
+};
+
+const vendors = await Vendor.find(queryFilter)
+  .select(
+    "businessName logo coverImage businessType rating businessDesicription description"
+  )
+  .sort({ createdAt: -1 });
 
     res.json({
       success: true,
@@ -2732,7 +2738,7 @@ exports.getVendorDashboardOverview = async (req, res) => {
           totalRevenue: {
             $sum: {
               $cond: [
-                { $ne: ["$status", "cancelled"] },
+                { $in: ["$status", ["completed", "delivered", "complete"]]},
                 "$vendorOrderRevenue",
                 0,
               ],
@@ -2768,12 +2774,21 @@ exports.getVendorDashboardOverview = async (req, res) => {
       {
         $lookup: {
           from: "deals",
-          localField: "items.dealId",
+          localField: "items.productId",
           foreignField: "_id",
           as: "dealDetails",
         },
       },
       { $unwind: { path: "$dealDetails", preserveNullAndEmptyArrays: true } },
+      {
+        $lookup: {
+          from: "campaigns",
+          localField: "items.productId",
+          foreignField: "_id",
+          as: "campaignDetails",
+        },
+      },
+      { $unwind: { path: "$campaignDetails", preserveNullAndEmptyArrays: true } },
       {
         $addFields: {
           isThisVendorItem: {
@@ -2782,19 +2797,12 @@ exports.getVendorDashboardOverview = async (req, res) => {
               { $eq: ["$productDetails.vendorId", vendorObjectId] },
               { $eq: ["$productDetails.vendor", vendorObjectId] },
               { $eq: ["$dealDetails.vendorId", vendorObjectId] },
+              { $eq: ["$campaignDetails.vendorId", vendorObjectId] },
             ],
           },
           computedItemTotal: {
-            $ifNull: [
-              "$items.total",
-              {
-                $multiply: [
-                  { $ifNull: ["$items.price", 0] },
-                  { $ifNull: ["$items.quantity", 1] },
-                ],
-              },
-            ],
-          },
+  $ifNull: ["$items.total", 0],
+}
         },
       },
       {
@@ -2817,7 +2825,7 @@ exports.getVendorDashboardOverview = async (req, res) => {
       },
       {
         $match: {
-          status: { $ne: "cancelled" },
+          status: { $in: ["delivered", "completed", "complete"] },
           $expr: {
             $or: ["$hasVendorItems", "$hasVendorStop"],
           },
@@ -2825,11 +2833,13 @@ exports.getVendorDashboardOverview = async (req, res) => {
       },
       {
         $group: {
-          _id: { $dayOfWeek: "$createdAt" },
+         _id: { $dayOfWeek: { date: "$createdAt", timezone: "+05:00" } },
           total: { $sum: "$vendorOrderRevenue" },
         },
       },
     ]);
+
+    console.log(rawChartData);
 
     const daysLookup = {
       2: "Mon",
@@ -2984,13 +2994,24 @@ exports.getVendorPerformance = async (req, res) => {
       {
         $lookup: {
           from: "deals",
-          localField: "items.dealId",
+          localField: "items.productId",
           foreignField: "_id",
           as: "dealDetails",
         },
       },
       {
         $unwind: { path: "$dealDetails", preserveNullAndEmptyArrays: true },
+      },
+      {
+        $lookup: {
+          from: "campaigns",
+          localField: "items.productId",
+          foreignField: "_id",
+          as: "campaignDetails",
+        },
+      },
+      {
+        $unwind: { path: "$campaignDetails", preserveNullAndEmptyArrays: true },
       },
       {
         $addFields: {
@@ -3000,24 +3021,17 @@ exports.getVendorPerformance = async (req, res) => {
               { $eq: ["$productDetails.vendorId", vendorObjectId] },
               { $eq: ["$productDetails.vendor", vendorObjectId] },
               { $eq: ["$dealDetails.vendorId", vendorObjectId] },
+              { $eq: ["$campaignDetails.vendorId", vendorObjectId] },
             ],
           },
           computedItemTotal: {
-            $ifNull: [
-              "$items.total",
-              {
-                $multiply: [
-                  { $ifNull: ["$items.price", 0] },
-                  { $ifNull: ["$items.quantity", 1] },
-                ],
-              },
-            ],
-          },
+  $ifNull: ["$items.total", 0],
+}
         },
       },
       {
         $match: {
-          status: { $ne: "cancelled" },
+          status: {$in: ["completed", "delivered", "complete"] },
           $expr: {
             $or: [
               "$isThisVendorItem",
@@ -3109,7 +3123,7 @@ exports.getVendorPerformance = async (req, res) => {
         ...getVendorOrdersPipeline(currentPeriodStart, now),
         {
           $group: {
-            _id: { $dayOfWeek: "$createdAt" }, // 1=Sun, 2=Mon...
+            _id: { $dayOfWeek: { date: "$createdAt", timezone: "+05:00" } }, // 1=Sun, 2=Mon...
             totalSales: { $sum: "$vendorOrderRevenue" },
           },
         },

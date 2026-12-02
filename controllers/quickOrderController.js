@@ -429,8 +429,8 @@ const { parseOrder, localTextParse } = require("../utils/geminiHelper");
 const { searchCandidates, searchProducts, explainMatch, catalogStats, waitlistKey, entryFromDoc, firstImage, ACTIVE_FILTER } = require("../utils/productMatcher");
 const { priceSelection, PricingError, lineTotal, sumTotals, clampQty, lineKey } = require("../utils/pricing");
 
-const DELIVERY_FEE = Number(process.env.DELIVERY_FEE || 200);               // PKR
-const CATEGORIES = ["food", "mart", "pharmacy", "grocery"];
+// const DELIVERY_FEE = Number(process.env.DELIVERY_FEE || 200);               // PKR
+const CATEGORIES = ["food", "mart", "pharmacy", "grocery", "medicine"];
 const LOCAL_FIRST = process.env.AI_TEXT_LOCAL_FIRST === "true";             // saade text orders AI ke baghair (0 tokens). Default OFF
 
 class HttpError extends Error {
@@ -469,7 +469,7 @@ function buildItem(doc, { quantity, variations, addOns, requestedName }) {
 }
 function recalc(qo) {
   qo.subtotal = sumTotals(qo.items.map((i) => i.totalItemPrice));
-  qo.grandTotal = sumTotals([qo.subtotal, qo.deliveryFee || DELIVERY_FEE]);
+  qo.grandTotal = sumTotals([qo.subtotal]);
 }
 const lineBreakdown = (i) => ({
   itemId: i._id, productId: i.productId, name: i.name, quantity: i.quantity, unitPrice: i.estimatedUnitPrice, basePrice: i.basePrice,
@@ -555,16 +555,26 @@ exports.createQuickOrder = async (req, res) => {
     }
     if (!results) results = await Promise.all(parsed.items.map((it) => searchCandidates(it, { category })));
 
+    const isPharmacy = category === "pharmacy" || category === "medicine";
+
     const requests = parsed.items.map((it, i) => {
       const r = results[i];
       const found = r.cards.length > 0;
+       const rxRequired = isPharmacy && !file && r.cards.some((c) => Boolean(c.isRxRequired));
+
       return {
         requestId: `r${i + 1}`, requestedName: it.name, quantity: it.quantity, size: it.size || "",
-        status: found ? "FOUND" : "NOT_AVAILABLE", exactMatch: r.hasExact, crossCategory: r.crossCategory,
-        message: found ? null : `Sorry, "${it.name}" is not available yet. We've saved your request and will notify you as soon as it's available, InshaAllah.`,
-        products: r.cards,
+        status: found ? "FOUND" : "NOT_AVAILABLE", exactMatch: r.hasExact, crossCategory: r.crossCategory, requiresPrescription: rxRequired,
+        message: !found
+          ? `Sorry, "${it.name}" is not available yet. We've saved your request and will notify you as soon as it's available, InshaAllah.`
+          : rxRequired
+            ? `"${it.name}" ke liye doctor ki prescription slip zaroori hai. Kripya prescription photo share karein.`
+            : null,
+        products: rxRequired ? [] : r.cards,
       };
     });
+
+    const prescriptionRequired = requests.some((r) => r.requiresPrescription);
 
     // wishlist: nahi mila => subscribe (notification), brand-alag mila => sirf demand
     await Promise.all(parsed.items.map((it, i) => {
@@ -576,7 +586,12 @@ exports.createQuickOrder = async (req, res) => {
     return res.json({
       success: true,
       data: {
-        requests, customerNotes: parsed.customerNotes || "", parsedBy: parsed.parsedBy, category,
+        requests,
+        prescriptionRequired,
+        prescriptionMessage: prescriptionRequired
+          ? "Kuch selected pharmacy items ke liye doctor ki prescription slip required hai. Prescription image bhejein taake slip ke items match karke select kiye ja sakein."
+          : null,
+        customerNotes: parsed.customerNotes || "", parsedBy: parsed.parsedBy, category,
         summary: { requested: requests.length, found: requests.filter((r) => r.status === "FOUND").length, notAvailable: requests.filter((r) => r.status === "NOT_AVAILABLE").length },
       },
     });
@@ -599,7 +614,7 @@ exports.quote = async (req, res) => {
   try {
     const items = await buildItems(req.body.selections);
     const subtotal = sumTotals(items.map((i) => i.totalItemPrice));
-    return res.json({ success: true, data: { lines: items.map(lineBreakdown), subtotal, deliveryFee: DELIVERY_FEE, grandTotal: sumTotals([subtotal, DELIVERY_FEE]) } });
+    return res.json({ success: true, data: { lines: items.map(lineBreakdown), subtotal, grandTotal: sumTotals([subtotal]) } });
   } catch (e) { return sendError(res, e, "Could not calculate the price"); }
 };
 
@@ -611,7 +626,7 @@ exports.createSlip = async (req, res) => {
     const qo = new QuickOrder({
       user: userId, category: normCategory(req.body.category), orderType: req.body.orderType === "IMAGE" ? "IMAGE" : "TEXT",
       rawInputText: String(req.body.rawInputText || "").slice(0, 1000), customerNotes: String(req.body.customerNotes || "").slice(0, 300),
-      parsedBy: "selection", items, deliveryFee: DELIVERY_FEE, status: "PROPOSED",
+      parsedBy: "selection", items, status: "PROPOSED",
     });
     recalc(qo);
     await qo.save();
@@ -684,11 +699,16 @@ exports.searchCatalog = async (req, res) => {
 // !! Agar aap ke Cart schema mein variations/addOns ki shakal alag ho to SIRF toCartItem() badlein.
 function toCartItem(it, doc, priced) {
   const mapped = mapCategoryToEnum(doc.belongsTo || doc.category);
+  const qty = Number(it.quantity) || 1;
+  const unitPrice = Number(priced.unit) || 0;
+  const computedTotal = Number((unitPrice * qty).toFixed(2));
+  console.log(it, doc, priced);
   return {
     productId: doc._id, name: doc.name, orderFrom: mapped !== "other" ? mapped : "fast-food", image: firstImage(doc),
     category: doc.category, subcategory: doc.subcategory || "", weight: doc.weight || "",
     variations: priced.selectedVariations, addOns: priced.selectedAddOns,
-    price: priced.unit,                                              // ek piece ki qeemat (variation + add-ons shamil)
+    price: priced.unit, 
+    total: computedTotal,                                              // ek piece ki qeemat (variation + add-ons shamil)
     quantity: it.quantity, vendorId: doc.vendorId || null, source: "QUICK_ORDER",
   };
 }
@@ -728,7 +748,7 @@ exports.addToCart = async (req, res) => {
       const item = toCartItem(it, doc, priced);
       const key = lineKey(item.productId, item.variations, item.addOns);
       const existing = cart.items.find((c) => lineKey(c.productId, c.variations || [], c.addOns || []) === key);
-      if (existing) { existing.quantity = (Number(existing.quantity) || 0) + item.quantity; existing.price = item.price; }
+      if (existing) { existing.quantity = (Number(existing.quantity) || 0) + item.quantity; existing.price = item.price; existing.total = Number((existing.price * existing.quantity).toFixed(2)); }
       else cart.items.push(item);
     }
     await cart.save();
