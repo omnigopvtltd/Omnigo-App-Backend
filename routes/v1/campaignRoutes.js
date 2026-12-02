@@ -31,7 +31,7 @@ const {
   getCampaignFormConfig,
   toggleCampaignAvailability,
   getCampaignsByVendor
-} = require("../../controllers/v1/campaignController");
+} = require("../../controllers/v1/campaignController"); 
 const upload = require("../../middleware/upload");
 
 
