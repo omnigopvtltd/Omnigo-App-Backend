@@ -2448,12 +2448,18 @@ exports.getAllVendors = async (req, res) => {
       };
     }
 
-    // Default: Fetches all vendors matching filters (or all vendors if filters are empty)
-    const vendors = await Vendor.find(filter)
-      .select(
-        "businessName logo coverImage businessType rating businessDesicription description",
-      )
-      .sort({ createdAt: -1 });
+    const excludedVendors = [/^Omnigo Pharmacy$/i, /^Omnigo Mart$/i];
+
+const queryFilter = {
+  ...filter,
+  businessName: { $nin: excludedVendors },
+};
+
+const vendors = await Vendor.find(queryFilter)
+  .select(
+    "businessName logo coverImage businessType rating businessDesicription description"
+  )
+  .sort({ createdAt: -1 });
 
     res.json({
       success: true,
