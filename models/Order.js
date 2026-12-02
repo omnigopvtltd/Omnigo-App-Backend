@@ -206,14 +206,6 @@ const orderSchema = new mongoose.Schema(
         logo: { type: String, default: "" },
         businessType: {
           type: String,
-          // enum: [
-          //   "fast-food",
-          //   "restaurant",
-          //   "grocery",
-          //   "pharmacy",
-          //   "bakery",
-          //   "other",
-          // ],
           default: "grocery",
         },
         address: { type: String, default: "" },
@@ -223,6 +215,9 @@ const orderSchema = new mongoose.Schema(
           type: { type: String, enum: ["Point"], default: "Point" },
           coordinates: { type: [Number], default: [0, 0] }, // [longitude, latitude]
         },
+        distanceKm: { type: Number, default: 0 },
+        estimatedTime: { type: String, default: "" },
+        deliveryFee: { type: Number, default: 0 },
         status: {
           type: String,
           enum: [
@@ -350,6 +345,11 @@ const orderSchema = new mongoose.Schema(
       type: String,
       default: "PKR",
     },
+
+    isSurgeApplied: { type: Boolean, default: false },
+    surgeReason: { type: String, default: "" },
+surgePercentage: {type: Number, default: 0},
+surgeAmount: {type: Number, default: 0},
 
     // Live Navigation & Route Geometry (For OSRM / Mapbox Flutter Polylines)
     routingMetrics: {

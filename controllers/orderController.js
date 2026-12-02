@@ -89,6 +89,125 @@ function calculateFeeFromKm(distanceKm) {
   return Math.round(baseRate + extraKm * perKmRate);
 }
 
+// ==========================================
+// Weather (Open-Meteo Cached) & Peak Hours Helper
+// ==========================================
+let cachedChakwalWeather = {
+  isBadWeather: false,
+  reason: "",
+  fetchedAt: 0,
+};
+
+const WEATHER_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes cache
+const BAD_WEATHER_CODES = new Set([
+  45, 48, // Fog
+  51, 53, 55, // Drizzle
+  61, 63, 65, // Rain
+  71, 73, 75, 77, // Snow / Sleet
+  80, 81, 82, // Rain showers
+  95, 96, 99, // Thunderstorm / Hail
+]);
+
+async function checkChakwalBadWeather() {
+  const now = Date.now();
+  if (now - cachedChakwalWeather.fetchedAt < WEATHER_CACHE_TTL_MS) {
+    return cachedChakwalWeather;
+  }
+
+  try {
+    const weatherUrl =
+      "https://api.open-meteo.com/v1/forecast?latitude=32.9328&longitude=72.8630&current=precipitation,rain,showers,weather_code,wind_speed_10m&timezone=Asia%2FKarachi";
+    const { data } = await axios.get(weatherUrl, { timeout: 3000 });
+    const current = data?.current || {};
+
+    const code = Number(current.weather_code ?? 0);
+    const rain = Number(current.rain ?? 0);
+    const showers = Number(current.showers ?? 0);
+    const precipitation = Number(current.precipitation ?? 0);
+    const windSpeed = Number(current.wind_speed_10m ?? 0);
+
+    const isBad =
+      BAD_WEATHER_CODES.has(code) ||
+      rain > 0 ||
+      showers > 0 ||
+      precipitation > 0 ||
+      windSpeed >= 35;
+
+    cachedChakwalWeather = {
+      isBadWeather: isBad,
+      reason: isBad ? "Bad Weather" : "",
+      fetchedAt: now,
+    };
+  } catch (err) {
+    console.warn("Weather API fallback (normal weather assumed):", err.message);
+  }
+
+  return cachedChakwalWeather;
+}
+
+function checkPakistanPeakHours() {
+  // Pakistan Standard Time (Asia/Karachi) mein exact hour & minute nikalein
+  const pkString = new Date().toLocaleString("en-US", {
+    timeZone: "Asia/Karachi",
+    hour12: false,
+  });
+  const timePart = pkString.split(", ")[1] || "00:00:00";
+  const [hourStr, minStr] = timePart.split(":");
+  const totalMinutes = Number(hourStr) * 60 + Number(minStr);
+
+  // Lunch Peak: 12:00 PM (780) - 2:00 PM (900) 14
+  const isLunchPeak = totalMinutes >= 12 * 60 && totalMinutes <= 17 * 60;
+  // Dinner Peak: 8:00 PM (1170) - 10:00 PM (1350)
+  // const isDinnerPeak = totalMinutes >= 20 * 60 && totalMinutes <= 22 * 60;
+const isDinnerPeak = totalMinutes >= 0 && totalMinutes <= 1 * 60 + 30;
+  return {
+    isPeakHour: isLunchPeak || isDinnerPeak,
+    reason: isLunchPeak || isDinnerPeak ? "Peak Hours" : "",
+  };
+}
+
+async function applyDeliverySurge(baseDeliveryFee) {
+  const [weatherStatus, peakStatus] = await Promise.all([
+    checkChakwalBadWeather(),
+    Promise.resolve(checkPakistanPeakHours()),
+  ]);
+
+  const isSurgeApplied = weatherStatus.isBadWeather || peakStatus.isPeakHour;
+  if (!isSurgeApplied) {
+    return {
+      baseDeliveryFee,
+      surgePercentage: 0,
+      surgeAmount: 0,
+      finalDeliveryFee: baseDeliveryFee,
+      isSurgeApplied: false,
+      surgeReason: "",
+    };
+  }
+
+  const surgePercentage = 8;
+  const surgeAmount = Math.round((surgePercentage / 100) * baseDeliveryFee);
+  console.log(surgeAmount)
+  const finalDeliveryFee = baseDeliveryFee + surgeAmount;
+
+  let surgeReason = "";
+  if (weatherStatus.isBadWeather && peakStatus.isPeakHour) {
+    surgeReason = "Peak Hours & Bad Weather";
+  } else if (weatherStatus.isBadWeather) {
+    surgeReason = weatherStatus.reason;
+  } else {
+    surgeReason = peakStatus.reason;
+  }
+
+  return {
+    baseDeliveryFee,
+    surgePercentage,
+    surgeAmount,
+    finalDeliveryFee,
+    isSurgeApplied: true,
+    surgeReason,
+  };
+}
+
 /**
  * Single Google Routes API Call for Single OR Multi-Stop Route
  * Exact Google Maps Web jaisa distance aur live traffic time deta hai
@@ -250,10 +369,10 @@ exports.calculateDeliveryFee = async (req, res) => {
   try {
     const { cart, userLat, userLng, promoDiscount, instructions } = req.body;
 
-      let paymentMethod = "cash_on_delivery";
-     let salesAndServiceTaxForUser = 5;
-     let salesAndServiceTaxForRider = 25;
-    
+    let paymentMethod = "cash_on_delivery";
+    let salesAndServiceTaxForUser = 5;
+    let salesAndServiceTaxForRider = 25;
+
     if (!cart || userLat === undefined || userLng === undefined) {
       return res.status(400).json({
         success: false,
@@ -321,16 +440,30 @@ exports.calculateDeliveryFee = async (req, res) => {
 
       if (!matchedBranch || !matchedBranch.location?.coordinates) continue;
 
+      //  const hasOnlyGroceryItems =
+      // formattedItems.length > 0 &&
+      // formattedItems.every((item) => item.orderFrom === "grocery" || item.orderFrom === "pharmacy");
+
+      console.log("vendor", vendor);
       const [vendorLat, vendorLng] = matchedBranch.location.coordinates;
       validVendorStops.push({
         vendorId: vendor._id,
         branchId: matchedBranch._id,
         businessName:
           vendor?.businessName || matchedBranch.branchName || "Vendor",
+        businessType: vendor?.businessType || "",
+        logo: vendor?.logo || "",
         address: matchedBranch.address || vendor.address || "",
+        city: matchedBranch.city || vendor.city || "",
+        country: matchedBranch.country || vendor.country || "",
         location: matchedBranch.location,
         lat: vendorLat,
         lng: vendorLng,
+        status:
+          vendor?.businessName == "Omnigo Mart" ||
+          vendor?.businessName == "Omnigo Pharmacy"
+            ? "ready"
+            : "pending",
       });
     }
 
@@ -340,13 +473,17 @@ exports.calculateDeliveryFee = async (req, res) => {
         message: "Valid vendor branches nahi mil sake",
       });
     }
-    
+
     // 5. Calculate Combined Route (1 Single Google API Call)
     const routeSummary = await calculateMultiStopChakwalRoute(
       validVendorStops,
       userLat,
       userLng,
     );
+
+    // 5b. Apply 8% Surge if Bad Weather OR Peak Hours
+    const surgeInfo = await applyDeliverySurge(routeSummary.deliveryFee);
+    const effectiveDeliveryFee = surgeInfo.finalDeliveryFee;
 
     const stops = routeSummary.stops.map(
       ({ lat, lng, estimatedTime, ...rest }) => rest,
@@ -358,23 +495,45 @@ exports.calculateDeliveryFee = async (req, res) => {
       estimatedTime: s.estimatedTime,
       deliveryFee: s.deliveryFee,
     }));
-    
-        const discount = Number(promoDiscount) || 0;
-    
-        const subtotalWithTax =
-          (Number(salesAndServiceTaxForUser) / 100) * subtotal;
-        const totalAmount =
-          subtotal + subtotalWithTax + Number(routeSummary.deliveryFee) - discount;
 
-          const riderAmountTax = (Number(salesAndServiceTaxForRider) / 100) * routeSummary.deliveryFee;
-          const riderAmount = routeSummary.deliveryFee - riderAmountTax;
-          console.log("Rider Amount:", salesAndServiceTaxForRider, riderAmountTax, riderAmount);
+    const discount = Number(promoDiscount) || 0;
+
+    if (subtotal >= 1 && subtotal <= 1000) {
+      salesAndServiceTaxForUser = 5;
+    } else if (subtotal >= 1001 && subtotal <= 2000) {
+      salesAndServiceTaxForUser = 4;
+    } else {
+      salesAndServiceTaxForUser = 3;
+    }
+
+    const subtotalWithTax =
+      (Number(salesAndServiceTaxForUser) / 100) * subtotal;
+
+      const deliveryFeeWithSurge = routeSummary.deliveryFee + (surgeInfo.isSurgeApplied ? surgeInfo.surgeAmount : 0);
+    const totalAmount =
+      subtotal + subtotalWithTax + deliveryFeeWithSurge - discount;
+
+   // Rider ko bhi surge-adjusted delivery fee ka 75% milega (25% platform tax ke baad)
+    const riderAmountTax =
+      (Number(salesAndServiceTaxForRider) / 100) * effectiveDeliveryFee;
+    const riderAmount = Number((effectiveDeliveryFee - riderAmountTax).toFixed(2));
+
+    console.log(
+      "Rider Amount:",
+      salesAndServiceTaxForRider,
+      riderAmountTax,
+      riderAmount,
+    );
 
     return res.json({
       success: true,
       distanceKm: routeSummary.distanceKm,
       estimatedTime: routeSummary.estimatedTime,
-      deliveryFee: routeSummary.deliveryFee,
+      deliveryFee: deliveryFeeWithSurge,
+      isSurgeApplied: surgeInfo.isSurgeApplied,
+      surgePercentage: surgeInfo.surgePercentage,
+      surgeAmount: surgeInfo.surgeAmount,
+      surgeReason: surgeInfo.surgeReason,
       subtotal,
       salesAndServiceTaxForUser,
       taxAmountOfUser: subtotalWithTax,
@@ -400,8 +559,12 @@ exports.createOrder = async (req, res) => {
     const {
       address,
       addressId,
-      // stops = [],
+      countedStops,
       subTotal,
+      isSurgeApplied,
+      surgePercentage,
+      surgeAmount,
+      surgeReason,
       paymentMethod,
       promoDiscount,
       instructions,
@@ -499,7 +662,9 @@ exports.createOrder = async (req, res) => {
 
     const hasOnlyGroceryItems =
       formattedItems.length > 0 &&
-      formattedItems.every((item) => item.orderFrom === "grocery" || item.orderFrom === "pharmacy");
+      formattedItems.every(
+        (item) => item.orderFrom === "grocery" || item.orderFrom === "pharmacy",
+      );
 
     // // Step 3: Extract unique Vendor IDs (Duplicates remove ho jayenge)
     // const vendorIds = [
@@ -570,9 +735,16 @@ exports.createOrder = async (req, res) => {
       country: savedAddresses[0]?.country || "Pakistan",
       location: {
         type: "Point",
-        coordinates: [savedAddresses[0]?.location?.coordinates[0].lat, savedAddresses[0]?.location?.coordinates[0].lng] || 
-        [savedAddresses[0]?.coordinates[0].lat, savedAddresses[0]?.coordinates[0].lng] || 
-        [user.location?.coordinates[0].lat, user.location?.coordinates[0].lng] || [0, 0],
+        coordinates: [
+          savedAddresses[0]?.location?.coordinates[0].lat,
+          savedAddresses[0]?.location?.coordinates[0].lng,
+        ] || [
+            savedAddresses[0]?.coordinates[0].lat,
+            savedAddresses[0]?.coordinates[0].lng,
+          ] || [
+            user.location?.coordinates[0].lat,
+            user.location?.coordinates[0].lng,
+          ] || [0, 0],
       },
     };
 
@@ -590,17 +762,23 @@ exports.createOrder = async (req, res) => {
       userId: req.user.id,
       address: formattedAddress,
       instructions,
-      stops,
+      stops: countedStops || stops,
       items: formattedItems,
       paymentMethod,
       paymentStatus: "pending",
       subtotal: Number(subTotal) || subtotal || 0,
+      isSurgeApplied,
+      surgePercentage,
+      surgeAmount,
+      surgeReason,
       deliveryFee: Number(deliveryFee) || deliveryFee || 0,
       distanceKm: Number(distanceKm) || distanceKm || 0,
       estimatedTime: estimatedTime || "",
-      taxAmountOfUser : Number(taxAmountOfUser) || taxAmountOfUser || 0,
-      salesAndServiceTaxForUser: Number(salesAndServiceTaxForUser) || salesAndServiceTaxForUser || 0,
-      salesAndServiceTaxForRider: Number(salesAndServiceTaxForRider) || salesAndServiceTaxForRider || 0,
+      taxAmountOfUser: Number(taxAmountOfUser) || taxAmountOfUser || 0,
+      salesAndServiceTaxForUser:
+        Number(salesAndServiceTaxForUser) || salesAndServiceTaxForUser || 0,
+      salesAndServiceTaxForRider:
+        Number(salesAndServiceTaxForRider) || salesAndServiceTaxForRider || 0,
       deliveryFeeWithTax: Number(deliveryFeeWithTax) || deliveryFeeWithTax || 0,
       taxAmountOfRider: Number(taxAmountOfRider) || taxAmountOfRider || 0,
       riderAmount: Number(riderAmount) || riderAmount || 0,
@@ -1448,56 +1626,93 @@ exports.cancelOrderByVendor = async (req, res) => {
 
     // SCENARIO 1: Single Vendor / Single Stop Order
     if (totalStops <= 1) {
+      console.log("1 order", totalStops);
       order.status = "cancelled";
       order.cancellationReason = cancellationReason;
       if (targetStop) {
         targetStop.status = "cancelled";
         targetStop.cancellationReason = cancellationReason;
+        // order.deliveryFee =
+        //   Number(order.deliveryFee) - Number(targetStop.deliveryFee || 0);
+        //   order.distanceKm = Number(order.distanceKm) - Number(targetStop.distanceKm || 0);
       }
       isFullOrderCancelled = true;
+      console.log("order" , order)
     }
     // SCENARIO 2: Multi-Vendor Order
     else {
+      console.log("more order", totalStops);
+
+      const newDeliveryFee =
+        Number(order.deliveryFee) - Number(targetStop.deliveryFee || 0);
+      const newDistanceKm =
+        Number(order.distanceKm) - Number(targetStop.distanceKm || 0);
+      const newTaxAmountOfRider =
+        (Number(order.salesAndServiceTaxForRider) / 100) * newDeliveryFee;
+      const newRiderAmount = newDeliveryFee - newTaxAmountOfRider;
+
       // 1. Mark target vendor stop as cancelled
       targetStop.status = "cancelled";
       targetStop.cancellationReason = cancellationReason;
-
+      order.deliveryFee = newDeliveryFee >= 0 ? newDeliveryFee : 0;
+      order.distanceKm = newDistanceKm >= 0 ? newDistanceKm : 0;
+      console.log("Target Stop", targetStop);
+      
       // 2. Identify cancelled vendors and their business types
       const cancelledStops = order.stops.filter((stop) =>
         ["cancelled", "rejected_by_vendor"].includes(stop.status),
-      );
-
-      const cancelledVendorIds = cancelledStops.map((stop) =>
-        stop.vendorId.toString(),
-      );
-      const cancelledBusinessTypes = cancelledStops.map((stop) =>
-        (stop.businessType || "").toLowerCase().replace(/[\s-_]/g, ""),
-      );
-
-      // 3. Remove items associated with cancelled vendors/business types
-      const initialItemCount = order.items.length;
+    );
+    
+    const cancelledVendorIds = cancelledStops.map((stop) =>
+      stop.vendorId.toString(),
+  );
+  
+  // 3. Remove items associated with cancelled vendors/business types
       order.items = order.items.filter((item) => {
         const itemVendorId = item.vendorId ? item.vendorId.toString() : null;
-        const itemOrderFromRaw = item.orderFrom || item.category || "";
-        const itemOrderFromNormalized = itemOrderFromRaw
+        const itemCategoryRaw = (item.category || item.orderFrom || "")
           .toLowerCase()
           .replace(/[\s-_]/g, "");
 
-        let isCancelled = false;
-
         if (itemVendorId) {
-          isCancelled = cancelledVendorIds.includes(itemVendorId);
-        } else {
-          isCancelled = cancelledBusinessTypes.some(
-            (type) => type && itemOrderFromNormalized.includes(type),
-          );
+          const cancelledVendor = cancelledVendorIds.includes(itemVendorId);
+          console.log("Cancelled Vendor",cancelledVendor);
+          return !cancelledVendorIds.includes(itemVendorId);
         }
 
-        console.log(
-          `🛒 [LOG] Checking Item: "${item.name}" | orderFrom: "${itemOrderFromRaw}" | normalized: "${itemOrderFromNormalized}" | Is Cancelled: ${isCancelled}`,
-        );
+        const matchesCancelledStopType = cancelledStops.some((stop) => {
+          const stopType = (stop.businessType || "")
+            .toLowerCase()
+            .replace(/[\s-_]/g, "");
+          if (!stopType) return false;
 
-        return !isCancelled;
+          if (stopType.includes("grocery") || stopType.includes("mart")) {
+            return (
+              itemCategoryRaw.includes("grocery") ||
+              itemCategoryRaw.includes("mart")
+            );
+          }
+          if (stopType.includes("pharmacy") || stopType.includes("medicine")) {
+            return (
+              itemCategoryRaw.includes("pharmacy") ||
+              itemCategoryRaw.includes("medicine")
+            );
+          }
+          if (stopType.includes("fastfood") || stopType.includes("restaurant")) {
+            return (
+              itemCategoryRaw.includes("fastfood") ||
+              itemCategoryRaw.includes("restaurant") ||
+              stopType.includes(itemCategoryRaw)
+            );
+          }
+
+          return (
+            itemCategoryRaw.includes(stopType) ||
+            stopType.includes(itemCategoryRaw)
+          );
+        });
+
+        return !matchesCancelledStopType;
       });
 
       // 4. Check if ALL stops are cancelled
@@ -1507,34 +1722,57 @@ exports.cancelOrderByVendor = async (req, res) => {
 
       if (allStopsCancelled || order.items.length === 0) {
         order.status = "cancelled";
-        order.cancellationReason = "All vendor stops or items cancelled";
+        order.cancellationReason =
+          cancellationReason || "All vendor stops or items cancelled";
         isFullOrderCancelled = true;
       } else {
-        // 5. RECALCULATE SUBTOTAL, TAX, TOTAL AMOUNT
-        const newSubtotal = order.items.reduce(
+        // 5. Recalculate subtotal, user tax, rider fee/tax, and totalAmount accurately
+        const recalculatedSubtotal = order.items.reduce(
           (sum, item) => sum + (Number(item.total) || 0),
           0,
         );
-        order.subtotal = newSubtotal;
 
-        const taxPercent = Number(order.salesAndServiceTaxForUser) || 0;
-        const newTax = (newSubtotal * taxPercent) / 100;
-        order.tax = newTax;
+        order.subtotal = Number(recalculatedSubtotal.toFixed(2));
 
-        const deliveryFee = Number(order.deliveryFee) || 0;
+        let taxPercent = Number(order.salesAndServiceTaxForUser) || 0;
+
+        if (Number(recalculatedSubtotal) >= 1 && Number(recalculatedSubtotal) <= 1000) {
+      taxPercent = 5;
+    } else if (Number(recalculatedSubtotal) >= 1001 && Number(recalculatedSubtotal) <= 2000) {
+      taxPercent = 4;
+    } else {
+      taxPercent = 3;
+    }
+        const newUserTax = Number(
+          ((taxPercent / 100) * order.subtotal).toFixed(2),
+        );
+        order.taxAmountOfUser = newUserTax;
+
+        order.taxAmountOfRider =
+          newTaxAmountOfRider >= 0
+            ? Number(newTaxAmountOfRider.toFixed(2))
+            : Number(order.taxAmountOfRider) || 0;
+        order.riderAmount =
+          newRiderAmount >= 0
+            ? Number(newRiderAmount.toFixed(2))
+            : Number(order.riderAmount) || 0;
+
+        const effectiveDeliveryFee =
+          newDeliveryFee >= 0 ? newDeliveryFee : Number(order.deliveryFee) || 0;
         const promoDiscount = Number(order.promoDiscount) || 0;
 
-        order.totalAmount = newSubtotal + deliveryFee + newTax - promoDiscount;
-
-        // 6. GROCERY AUTO-CONFIRMATION CHECK
-        const activeStops = order.stops.filter(
-          (stop) => !["cancelled", "rejected_by_vendor"].includes(stop.status),
+        order.totalAmount = Number(
+          (
+            order.subtotal +
+            effectiveDeliveryFee +
+            order.taxAmountOfUser -
+            promoDiscount
+          ).toFixed(2),
         );
 
-        activeStops.forEach((s) =>
-          console.log(
-            `   - Active Stop: ${s.businessName} | Type: ${s.businessType}`,
-          ),
+        // 6. GROCERY / MART / PHARMACY AUTO-CONFIRMATION CHECK
+        const activeStops = order.stops.filter(
+          (stop) => !["cancelled", "rejected_by_vendor"].includes(stop.status),
         );
 
         const onlyActiveStopsAreGrocery = activeStops.every((stop) => {
@@ -1542,6 +1780,7 @@ exports.cancelOrderByVendor = async (req, res) => {
           return (
             type.includes("mart") ||
             type.includes("grocery") ||
+            type.includes("medicine") ||
             type.includes("pharmacy")
           );
         });
@@ -1552,19 +1791,16 @@ exports.cancelOrderByVendor = async (req, res) => {
             cat.includes("grocery") ||
             cat.includes("mart") ||
             cat.includes("pharmacy") ||
-            cat.includes("fastfood") === false
+            cat.includes("medicine")
           );
         });
 
-        // Auto confirm if only Grocery/Mart remains
-        if (onlyActiveStopsAreGrocery && remainingItemsAreGrocery) {
+        if (onlyActiveStopsAreGrocery || remainingItemsAreGrocery) {
           order.status = "ready";
-          order.cancellationReason =
-            "Vendor stop cancelled; remaining Grocery items auto-confirmed";
-        } else {
-          order.status = order.status;
         }
+        
       }
+      console.log("order", order);
     }
 
     await order.save();
@@ -1768,7 +2004,10 @@ exports.getAvailableOrders = async (req, res) => {
 
       .populate("userId", "name email phone")
 
-      .populate("stops.vendorId", "businessName logo address businessPhone location")
+      .populate(
+        "stops.vendorId",
+        "businessName logo address businessPhone location",
+      )
 
       .sort({ createdAt: -1 });
 
@@ -2600,7 +2839,12 @@ exports.getOrderDetails = async (req, res) => {
 // REORDER
 // =====================================
 exports.reorder = async (req, res) => {
-  console.log("REORDER REQUEST RECEIVED:", req.params.id, "by user:", req.user.id);
+  console.log(
+    "REORDER REQUEST RECEIVED:",
+    req.params.id,
+    "by user:",
+    req.user.id,
+  );
   try {
     const oldOrder = await Order.findOne({
       _id: req.params.id,
@@ -2688,7 +2932,9 @@ exports.reorder = async (req, res) => {
 
     const hasOnlyGroceryItems =
       formattedItems.length > 0 &&
-      formattedItems.every((item) => item.orderFrom === "grocery" || item.orderFrom === "pharmacy");
+      formattedItems.every(
+        (item) => item.orderFrom === "grocery" || item.orderFrom === "pharmacy",
+      );
 
     // Automatically generate stops from vendor branches
     let stops = [];
@@ -2743,37 +2989,36 @@ exports.reorder = async (req, res) => {
       subtotal + subtotalWithTax + deliveryFee - promoDiscount;
 
     const newOrder = await Order.create({
-// orderNumber: "ORD" + Date.now() + Math.floor(Math.random() * 1000),
-//       userId: req.user.id,
-//       address: formattedAddress,
-//       instructions,
-//       stops,
-//       items: formattedItems,
-//       paymentMethod,
-//       paymentStatus: "pending",
-//       subtotal: Number(subTotal) || subtotal || 0,
-//       deliveryFee: Number(deliveryFee) || deliveryFee || 0,
-//       distanceKm: Number(distanceKm) || distanceKm || 0,
-//       estimatedTime: estimatedTime || "",
-//       taxAmountOfUser : Number(taxAmountOfUser) || taxAmountOfUser || 0,
-//       salesAndServiceTaxForUser: Number(salesAndServiceTaxForUser) || salesAndServiceTaxForUser || 0,
-//       salesAndServiceTaxForRider: Number(salesAndServiceTaxForRider) || salesAndServiceTaxForRider || 0,
-//       deliveryFeeWithTax: Number(deliveryFeeWithTax) || deliveryFeeWithTax || 0,
-//       taxAmountOfRider: Number(taxAmountOfRider) || taxAmountOfRider || 0,
-//       riderAmount: Number(riderAmount) || riderAmount || 0,
-//       promoDiscount: Number(promoDiscount) || promoDiscount || 0,
-//       totalAmount: Number(totalAmount) || totalAmount || 0,
-//       currency: "PKR",
-//       // routingMetrics: {
-//       //   totalDistanceKm: Number(distanceKm) || distanceKm || 0,
-//       //   totalEtaMin: estimatedTime || "",
-//       //   routeGeometry: { type: Object, default: {} },
-//       // },
-//       routingMetrics,
-//       status: hasOnlyGroceryItems ? "ready" : "pending",
-//       riderId: null,
-//       isAssigned: false,
-
+      // orderNumber: "ORD" + Date.now() + Math.floor(Math.random() * 1000),
+      //       userId: req.user.id,
+      //       address: formattedAddress,
+      //       instructions,
+      //       stops,
+      //       items: formattedItems,
+      //       paymentMethod,
+      //       paymentStatus: "pending",
+      //       subtotal: Number(subTotal) || subtotal || 0,
+      //       deliveryFee: Number(deliveryFee) || deliveryFee || 0,
+      //       distanceKm: Number(distanceKm) || distanceKm || 0,
+      //       estimatedTime: estimatedTime || "",
+      //       taxAmountOfUser : Number(taxAmountOfUser) || taxAmountOfUser || 0,
+      //       salesAndServiceTaxForUser: Number(salesAndServiceTaxForUser) || salesAndServiceTaxForUser || 0,
+      //       salesAndServiceTaxForRider: Number(salesAndServiceTaxForRider) || salesAndServiceTaxForRider || 0,
+      //       deliveryFeeWithTax: Number(deliveryFeeWithTax) || deliveryFeeWithTax || 0,
+      //       taxAmountOfRider: Number(taxAmountOfRider) || taxAmountOfRider || 0,
+      //       riderAmount: Number(riderAmount) || riderAmount || 0,
+      //       promoDiscount: Number(promoDiscount) || promoDiscount || 0,
+      //       totalAmount: Number(totalAmount) || totalAmount || 0,
+      //       currency: "PKR",
+      //       // routingMetrics: {
+      //       //   totalDistanceKm: Number(distanceKm) || distanceKm || 0,
+      //       //   totalEtaMin: estimatedTime || "",
+      //       //   routeGeometry: { type: Object, default: {} },
+      //       // },
+      //       routingMetrics,
+      //       status: hasOnlyGroceryItems ? "ready" : "pending",
+      //       riderId: null,
+      //       isAssigned: false,
 
       orderNumber: "ORD" + Date.now() + Math.floor(Math.random() * 1000),
       userId: req.user.id,
@@ -2998,8 +3243,11 @@ exports.getVendorOrders = async (req, res) => {
       cancelled: ["cancelled", "rejected_by_vendor", "cancelled_by_user"],
       order_issues: ["refund_requested", "disputed", "complaint_raised"],
     };
+    console.log("Tab Status Map", tabStatusMap[status]);
 
     const targetStatuses = tabStatusMap[status] || tabStatusMap.pending;
+
+    console.log("Target Status", targetStatuses);
 
     //DUAL MATCH EXPRESSION: Check Vendor Stop status first, fallback to Order status
     const statusMatchExpr = {
@@ -3031,6 +3279,8 @@ exports.getVendorOrders = async (req, res) => {
         },
       },
     };
+
+    console.log("Status Matched Expr", statusMatchExpr.$expr.$let.vars.matchingStops, statusMatchExpr.$expr.$let.in);
 
     // 1. Aggregation Pipeline: Filter Orders & Items strictly for Current Vendor
     const activeOrders = await Order.aggregate([
@@ -3076,9 +3326,30 @@ exports.getVendorOrders = async (req, res) => {
           as: "dealDetails",
         },
       },
+
+        // Stage D: Join with 'campaigns' collection
+      {
+        $lookup: {
+          from: "campaigns",
+          let: { prodId: "$items.productId", cId: "$items.campaignId" },
+          pipeline: [
+            {
+              $match: {
+                $expr: {
+                  $or: [
+                    { $eq: ["$_id", "$$cId"] },
+                    { $eq: ["$_id", "$$prodId"] },
+                  ],
+                },
+              },
+            },
+          ],
+          as: "campaignDetails",
+        },
+      },
       {
         $unwind: {
-          path: "$dealDetails",
+          path: "$campaignDetails",
           preserveNullAndEmptyArrays: true,
         },
       },
@@ -3090,6 +3361,7 @@ exports.getVendorOrders = async (req, res) => {
             { "items.vendorId": targetVendorObjectId },
             { "productDetails.vendorId": targetVendorObjectId },
             { "dealDetails.vendorId": targetVendorObjectId },
+            { "campaignlDetails.vendorId": targetVendorObjectId },
             { "stops.vendorId": targetVendorObjectId },
           ],
         },
@@ -3101,6 +3373,7 @@ exports.getVendorOrders = async (req, res) => {
           _id: "$_id",
           orderNumber: { $first: "$orderNumber" },
           createdAt: { $first: "$createdAt" },
+          updatedAt: { $first: "$updatedAt" },
           deliveryFee: { $first: "$deliveryFee" },
           paymentStatus: { $first: "$paymentStatus" },
           allergyWarning: { $first: "$allergyWarning" },
@@ -3131,8 +3404,10 @@ exports.getVendorOrders = async (req, res) => {
       },
 
       // Stage G: Sort by Latest Orders First
-      { $sort: { createdAt: -1 } },
+      { $sort: { createdAt: -1, updatedAt: -1 } },
     ]);
+
+    console.log("active Orders", activeOrders)
 
     // Populate user and rider details
     await Order.populate(activeOrders, [
@@ -3141,6 +3416,7 @@ exports.getVendorOrders = async (req, res) => {
     ]);
 
     // 2. Tab Counts Aggregation Pipeline
+    // 2. Tab Counts Aggregation Pipeline (Matches stop status first, fallback to order status)
     const countPipeline = await Order.aggregate([
       { $unwind: "$items" },
       {
@@ -3160,8 +3436,19 @@ exports.getVendorOrders = async (req, res) => {
       {
         $lookup: {
           from: "deals",
-          localField: "items.dealId",
-          foreignField: "_id",
+          let: { prodId: "$items.productId", dId: "$items.dealId" },
+          pipeline: [
+            {
+              $match: {
+                $expr: {
+                  $or: [
+                    { $eq: ["$_id", "$$dId"] },
+                    { $eq: ["$_id", "$$prodId"] },
+                  ],
+                },
+              },
+            },
+          ],
           as: "dealDetails",
         },
       },
@@ -3172,12 +3459,37 @@ exports.getVendorOrders = async (req, res) => {
         },
       },
       {
+        $lookup: {
+          from: "campaigns",
+          let: { prodId: "$items.productId", cId: "$items.campaignId" },
+          pipeline: [
+            {
+              $match: {
+                $expr: {
+                  $or: [
+                    { $eq: ["$_id", "$$cId"] },
+                    { $eq: ["$_id", "$$prodId"] },
+                  ],
+                },
+              },
+            },
+          ],
+          as: "campaignDetails",
+        },
+      },
+      {
+        $unwind: {
+          path: "$campaignDetails",
+          preserveNullAndEmptyArrays: true,
+        },
+      },
+      {
         $match: {
           $or: [
             { "items.vendorId": targetVendorObjectId },
             { "productDetails.vendorId": targetVendorObjectId },
             { "dealDetails.vendorId": targetVendorObjectId },
-            { "stops.vendorId": targetVendorObjectId },
+            { "campaignDetails.vendorId": targetVendorObjectId },
           ],
         },
       },
@@ -3189,8 +3501,32 @@ exports.getVendorOrders = async (req, res) => {
         },
       },
       {
+        $addFields: {
+          effectiveStatus: {
+            $let: {
+              vars: {
+                matchingStops: {
+                  $filter: {
+                    input: { $ifNull: ["$stops", []] },
+                    as: "stop",
+                    cond: { $eq: ["$$stop.vendorId", targetVendorObjectId] },
+                  },
+                },
+              },
+              in: {
+                $cond: {
+                  if: { $gt: [{ $size: "$$matchingStops" }, 0] },
+                  then: { $arrayElemAt: ["$$matchingStops.status", 0] },
+                  else: "$status",
+                },
+              },
+            },
+          },
+        },
+      },
+      {
         $group: {
-          _id: "$status",
+          _id: "$effectiveStatus",
           count: { $sum: 1 },
         },
       },
@@ -3263,11 +3599,14 @@ exports.getVendorOrders = async (req, res) => {
 
         items: vendorOnlyItems.map((item) => ({
           itemId: item.productId || item.dealId || item._id,
-          type: item.dealId ? "deal" : "product",
+          type: item.category || "product",
+          image: item.image || "",
+          weight: item.weight,
           quantity: item.quantity,
           name: item.name || item.title || item.customItemName,
-          note: item.note || item.itemInstructions || "",
-          price: item.total || item.price * item.quantity,
+          note: item.note || item.instructions || "",
+          price: item.price,
+          total: item.total || item.price * item.quantity,
           formattedPrice: `${item.total || item.price * item.quantity} PKR`,
           variations: item.variations || item.allowedVariations || [],
           addOns: item.addOns || item.allowedAddOns || [],

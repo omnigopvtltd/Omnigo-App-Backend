@@ -20,15 +20,13 @@ const { getAuth } = require("firebase-admin/auth");
 const { sendNotification } = require("../utils/sendNotification");
 const RiderSessionParticipation = require("../models/RiderSessionParticipation");
 const AccountDeleteRequest = require("../models/AccountDeleteRequest");
+
 // ======================================================
 // FIREBASE TOKEN
 // ======================================================
-
 exports.createFirebaseToken = (userId, role) => {
   return getAuth(app).createCustomToken(userId, { role });
 };
-
-// module.exports = { createFirebaseToken };
 
 // ======================================================
 // GOOGLE CLIENT
@@ -51,7 +49,7 @@ const transporter = nodemailer.createTransport({
 // ======================================================
 exports.generateToken = (user) => {
   return jwt.sign({ id: user._id, role: user.role }, process.env.JWT_SECRET, {
-    expiresIn: "7d",
+    expiresIn: "30d",
   });
 };
 
@@ -59,7 +57,6 @@ exports.generateToken = (user) => {
 // SEND RESPONSE
 // ======================================================
 const sendResponse = (res, message, user, firebaseToken) => {
-  // const token = generateToken(user);
   const token = exports.generateToken(user);
 
   return res.status(200).json({
@@ -157,8 +154,10 @@ const generateOtp = () => {
 //     });
 //   }
 // };
-//---------------------------- Save token ----------------------------------------
 
+// ======================================================
+// SAVE TOKEN
+// ======================================================
 exports.saveToken = async (req, res) => {
   const { fcmToken } = req.body;
 
@@ -170,6 +169,9 @@ exports.saveToken = async (req, res) => {
   });
 };
 
+// ======================================================
+// SEND OTP
+// ======================================================
 exports.sendOTP = async (req, res) => {
   try {
     const { userId, type, value, purpose } = req.body;
@@ -555,22 +557,22 @@ exports.signup = async (req, res) => {
     const normalizedPhone = String(phone).trim();
 
     // 🔒 RESTRICT ADMIN CREATION: Allow only ONE admin in the database
-    if (role === "admin") {
-      const existingAdmin = await User.findOne({ role: "admin" });
-      if (existingAdmin) {
-        return res.status(403).json({
-          success: false,
-          message: "Admin account already exists. Please login instead.",
-        });
-      }
+    // if (role === "admin") {
+    //   const existingAdmin = await User.findOne({ role: "admin" });
+    //   if (existingAdmin) {
+    //     return res.status(403).json({
+    //       success: false,
+    //       message: "Admin account already exists. Please login instead.",
+    //     });
+    //   }
 
-      if (!email) {
-        return res.status(400).json({
-          success: false,
-          message: "Email is required for admin signup.",
-        });
-      }
-    }
+    //   if (!email) {
+    //     return res.status(400).json({
+    //       success: false,
+    //       message: "Email is required for admin signup.",
+    //     });
+    //   }
+    // }
 
     // Check existing user by phone or email
     const existingUser = await User.findOne({
@@ -597,7 +599,7 @@ exports.signup = async (req, res) => {
     const userData = {
       phone: normalizedPhone,
       password: hash,
-      role,
+      role: role === "user" ? "user" : "rider",
       name: name || `${role}_${normalizedPhone.slice(-4)}`,
       email: email
         ? email.toLowerCase().trim()
@@ -618,18 +620,20 @@ exports.signup = async (req, res) => {
       };
     }
 
+    // Create User
     const user = await User.create(userData);
 
     const userResponse = user.toObject();
     delete userResponse.password;
 
     // Send  Notification
-    // await sendNotification({
-    //   userId: user?._id,
-    //   role: "user",
-    //   type: "signup",
-    // });
+    await sendNotification({
+      userId: user?._id,
+      role: "user",
+      type: "signup",
+    });
 
+    // Generate Firebase Token for Chat
     let firebaseToken = null;
     try {
       firebaseToken = await exports.createFirebaseToken(
@@ -638,21 +642,20 @@ exports.signup = async (req, res) => {
       );
 
       await User.findOneAndUpdate(
-    { _id: user._id }, // Yahan user._id use karein
+    { _id: user._id }, 
     { firebaseToken },
-    { new: true } // Updated document wapas lene ke liye
+    { new: true } 
   );
     } catch (e) {
       console.error("Firebase custom token error:", e);
-      // login fail nahi karna, sirf chat ke liye token missing hoga
     }
 
+    // Send Response
     return sendResponse(res, "Signup successful", userResponse, firebaseToken);
   } catch (err) {
-    console.error("SIGNUP ERROR:", err);
     return res.status(500).json({
       success: false,
-      message: err.message,
+      message: `SIGNUP ERROR ${err.message}`,
     });
   }
 };
@@ -663,7 +666,6 @@ exports.signup = async (req, res) => {
 exports.login = async (req, res) => {
   try {
     const { phone, email, password } = req.body;
-
     let user = null;
 
     // 1. ADMIN LOGIN FLOW (Email + Password)
@@ -716,6 +718,7 @@ exports.login = async (req, res) => {
     const userResponse = user.toObject();
     delete userResponse.password;
 
+    // Generate Firebase Token for Chat
     let firebaseToken = null;
     try {
       firebaseToken = await exports.createFirebaseToken(
@@ -724,29 +727,27 @@ exports.login = async (req, res) => {
       );
 
       await User.findOneAndUpdate(
-        { _id: user._id }, // Yahan user._id use karein
+        { _id: user._id }, 
         { firebaseToken },
-        { new: true }, // Updated document wapas lene ke liye
+        { new: true }, 
       );
     } catch (e) {
       console.error("Firebase custom token error:", e);
-      // login fail nahi karna, sirf chat ke liye token missing hoga
     }
 
-    // console.log(user);
     // Send Notification
-    // await sendNotification({
-    //   userId: user?._id,
-    //   role: "user",
-    //   type: "login",
-    // });
+    await sendNotification({
+      userId: user?._id,
+      role: "user",
+      type: "login",
+    });
 
+    // Send Response
     return sendResponse(res, "Login successful", userResponse, firebaseToken);
   } catch (err) {
-    console.error("LOGIN ERROR:", err);
     return res.status(500).json({
       success: false,
-      message: err.message,
+      message: `LOGIN ERROR ${err.message}`,
     });
   }
 };
@@ -758,6 +759,7 @@ exports.googleLogin = async (req, res) => {
   try {
     const { idToken } = req.body;
 
+    // 1. Verify Google ID Token
     const ticket = await googleClient.verifyIdToken({
       idToken,
       audience: process.env.GOOGLE_CLIENT_ID,
@@ -765,8 +767,10 @@ exports.googleLogin = async (req, res) => {
 
     const { name, email, sub } = ticket.getPayload();
 
+    // 2. Check if user exists, else create new user
     let user = await User.findOne({ email });
 
+    // 3. If user doesn't exist, create a new user
     if (!user) {
       user = await User.create({
         name,
@@ -777,17 +781,18 @@ exports.googleLogin = async (req, res) => {
     }
 
     //  Send Notification
-    // await sendNotification({
-    //   userId: user?._id,
-    //   role: "user",
-    //   type: "login",
-    // });
+    await sendNotification({
+      userId: user?._id,
+      role: "user",
+      type: "login",
+    });
 
+    // Send Response
     return sendResponse(res, "Google login success", user);
   } catch (err) {
     return res.status(401).json({
       success: false,
-      message: "Invalid Google Token",
+      message: `GOOGLE LOGIN ERROR ${err.message}`,
     });
   }
 };
@@ -799,14 +804,17 @@ exports.facebookLogin = async (req, res) => {
   try {
     const { accessToken } = req.body;
 
+    // 1. Verify Facebook Access Token and get user profile
     const response = await axios.get(
       `https://graph.facebook.com/me?fields=id,name,email&access_token=${accessToken}`,
     );
 
     const { id, name, email } = response.data;
 
+    // 2. Check if user exists, else create new user
     let user = await User.findOne({ email });
 
+    // 3. If user doesn't exist, create a new user
     if (!user) {
       user = await User.create({
         name,
@@ -817,17 +825,18 @@ exports.facebookLogin = async (req, res) => {
     }
 
     // Send Notification
-    // await sendNotification({
-    //   userId: user?._id,
-    //   role: "user",
-    //   type: "login",
-    // });
+    await sendNotification({
+      userId: user?._id,
+      role: "user",
+      type: "login",
+    });
 
+    // Send Response
     return sendResponse(res, "Facebook login success", user);
   } catch (err) {
     return res.status(401).json({
       success: false,
-      message: "Invalid Facebook Token",
+      message: `FACEBOOK LOGIN ERROR ${err.message}`,
     });
   }
 };
@@ -842,7 +851,6 @@ exports.socialLogin = async (req, res) => {
       phone,
     } = req.body;
 
-    console.log(req.body);
 
     if (!idToken) {
       return res.status(400).json({
@@ -853,7 +861,6 @@ exports.socialLogin = async (req, res) => {
 
     let sub, facebookId, email, name, picture;
 
-    console.log(req.body);
     if (provider === "facebook") {
       // 1) Verify Facebook App ID & Secret environment variables exist
       if (!process.env.FACEBOOK_APP_SECRET || !process.env.FACEBOOK_APP_ID) {
@@ -983,9 +990,9 @@ exports.socialLogin = async (req, res) => {
       );
 
       await User.findOneAndUpdate(
-        { _id: user._id }, // Yahan user._id use karein
+        { _id: user._id }, 
         { firebaseToken },
-        { new: true }, // Updated document wapas lene ke liye
+        { new: true }, 
       );
     } catch (e) {
       console.error("Firebase custom token error:", e);
@@ -1176,6 +1183,23 @@ exports.createAdmin = async (req, res) => {
       role: "admin",
       isEmailVerified: true,
     });
+
+    let firebaseToken = null;
+    try {
+      firebaseToken = await exports.createFirebaseToken(
+        admin._id.toString(),
+        admin?.role,
+      );
+
+      await User.findOneAndUpdate(
+    { _id: admin._id }, 
+    { firebaseToken },
+    { new: true } 
+  );
+    } catch (e) {
+      console.error("Firebase custom token error:", e);
+      // login fail nahi karna, sirf chat ke liye token missing hoga
+    }
 
     return res.json({ success: true, admin });
   } catch (err) {
@@ -2505,10 +2529,27 @@ exports.updateUserProfile = async (req, res) => {
     let profilePicture;
 
     if (req.file) {
+      const host = (
+        req.headers["x-forwarded-host"] ||
+        req.get("host") ||
+        ""
+      ).toLowerCase();
+      const protocol =
+        req.headers["x-forwarded-proto"] ||
+        (host.includes("localhost") ? "http" : "https");
+console.log(host);
+      const baseUrl = host.includes("vercel.app") || host.includes("localhost:5000")
+        ? "https://omnigo-app-backend.vercel.app"
+        : "https://api.omnigoapp.com";
+
+      profilePicture = `${baseUrl}/uploads/${req.file.filename}`;
+      console.log("1st", profilePicture);
       // Relative URL path for frontend access (e.g. /uploads/image-12345.jpg)
-      profilePicture = `https://api.omnigoapp.com/uploads/${req.file.filename}`;
+      // profilePicture = `https://api.omnigoapp.com/uploads/${req.file.filename}`;
+      // console.log("1st",profilePicture);
     } else if (req.body?.profilePicture) {
       profilePicture = req.body.profilePicture;
+      console.log("2nd", profilePicture);
     }
 
     // Validate input
