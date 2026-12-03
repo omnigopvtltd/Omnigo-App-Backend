@@ -13,8 +13,9 @@ const DEFAULT_LIMIT = 20;
 
 // Available product ki tareef (Product schema: isAvailable + status active/inactive). .env se badal sakte han.
 function readFilter() {
-  try { if (process.env.PRODUCT_ACTIVE_FILTER) return JSON.parse(process.env.PRODUCT_ACTIVE_FILTER); }
+  try { if (process.env.PRODUCT_ACTIVE_FILTER) console.log("Using custom product filter", process.env.PRODUCT_ACTIVE_FILTER); return JSON.parse(process.env.PRODUCT_ACTIVE_FILTER); }
   catch (e) { console.error("[Matcher] PRODUCT_ACTIVE_FILTER valid JSON nahi, default use ho raha ha"); }
+  // if (category === "pharmacy") return { isAvailable: { $ne: false }, status: { $ne: "inactive" }, belongsTo: { $in: ["medicine", "pharmacy"] } };
   return { isAvailable: { $ne: false }, status: { $ne: "inactive" } };
 }
 const ACTIVE_FILTER = readFilter();
@@ -24,7 +25,7 @@ const CATEGORY_GROUPS = {
   food: ["restaurant", "home-chef", "bakery"],
   grocery: ["grocery", "stationary"],
   mart: ["grocery", "stationary"],
-  pharmacy: ["pharmacy"],
+  pharmacy: ["pharmacy", "medicine"],
 };
 
 const SPELLING = {
@@ -136,14 +137,14 @@ async function refreshCatalog(force = false) {
       const varToks = [...new Set(tokenize(varText))];
       return {
         ...entryFromDoc(p),
-        tokens: nameToks.filter((t) => !SIZE_RE.test(t)), sizes: nameToks.filter((t) => SIZE_RE.test(t)),
+        mtokens: nameToks.filter((t) => !SIZE_RE.test(t)), sizes: nameToks.filter((t) => SIZE_RE.test(t)),
         ctokens: withCompounds(tokenize(`${p.category || ""} ${p.subcategory || ""}`).filter((t) => !SIZE_RE.test(t)))
           .concat(catToks).filter((v, i, a) => a.indexOf(v) === i),
         vtokens: varToks.filter((t) => !SIZE_RE.test(t)),
         key: nameToks.slice().sort().join(" "),
       };
     }).filter((p) => p.name);
-    for (const p of catalog) p.mtokens = withCompounds(p.tokens);
+    for (const p of catalog) p.mtokens = withCompounds(p.mtokens);
     vocab = [...new Set(catalog.flatMap((p) => [...p.mtokens, ...p.ctokens, ...p.vtokens]))];
     lastLoad = { size: catalog.length, sample: catalog.slice(0, 5).map((p) => p.name), at: new Date().toISOString() };
     if (catalog.length === 0) {
@@ -183,7 +184,7 @@ function scoreProduct(qTokens, exp, prod) {
     detail.push({ q, p: pp, s: Number(s.toFixed(2)), src });
   }
   const coverage = wsum ? sum / wsum : 0;
-  const extra = Math.max(0, prod.tokens.length - matched);
+  const extra = Math.max(0, prod.mtokens.length - matched);
   return { coverage, allMatched: allMatched && wsum > 0, viaCategory, detail, hints, score: coverage - Math.min(0.12, extra * 0.03) };
 }
 
@@ -277,9 +278,10 @@ async function runSearch(item, { groups, loose, limit }) {
 async function searchCandidates(item, opts = {}) {
   const limit = opts.limit || DEFAULT_LIMIT;
   const groups = opts.category ? CATEGORY_GROUPS[String(opts.category).toLowerCase()] || null : null;
+  const belongsTo = opts.category === "pharmacy" ? ["medicine", "pharmacy"] : null;
   let res = await runSearch(item, { groups, loose: !!opts.loose, limit });
   let crossCategory = false;
-  if (!res.cards.length && groups && opts.crossFallback !== false) {          // is category mein nahi, baqi mein dhoondo
+  if (!res.cards.length && groups && belongsTo && opts.crossFallback !== false) {          // is category mein nahi, baqi mein dhoondo
     res = await runSearch(item, { groups: null, loose: !!opts.loose, limit });
     crossCategory = res.cards.length > 0;
   }
