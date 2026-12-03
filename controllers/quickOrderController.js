@@ -562,6 +562,7 @@ exports.createQuickOrder = async (req, res) => {
       const found = r.cards.length > 0;
        const rxRequired = isPharmacy && !file && r.cards.some((c) => Boolean(c.isRxRequired));
 
+       console.log("items", it);
       return {
         requestId: `r${i + 1}`, requestedName: it.name, quantity: it.quantity, size: it.size || "",
         status: found ? "FOUND" : "NOT_AVAILABLE", exactMatch: r.hasExact, crossCategory: r.crossCategory, requiresPrescription: rxRequired,
