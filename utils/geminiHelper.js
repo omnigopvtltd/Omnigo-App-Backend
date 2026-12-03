@@ -459,7 +459,7 @@ async function callOpenRouter(body, attempt = 1) {
       headers: {
         Authorization: `Bearer ${API_KEY}`,
         "Content-Type": "application/json",
-        "HTTP-Referer": "https://omnigo.app",
+        "HTTP-Referer": "https://omnigoapp.com",
         "X-Title": "OmniGo App",
       },
       body: JSON.stringify(body),
@@ -495,6 +495,7 @@ function sanitize(raw) {
   const items = arr.slice(0, MAX_ITEMS).map((i) => ({
     name: clean(i.name, 100),
     brand: clean(i.brand, 50),
+    belongsTo: clean(i.belongsTo, 50),
     genericName: clean(i.genericName, 100),
     quantity: clampInt(i.quantity, 1, 50),
     dosage: clean(i.dosage, 30),
@@ -513,7 +514,7 @@ function fallbackTextParse(text) {
     else if ((m = p.match(/^(\d{1,2})\s*(?:x|pcs|pc|packet|packets|pack|packs|dozen)?\s+(.+)$/i))) { qty = Number(m[1]); name = m[2]; }
     else if ((m = p.match(/^(.+?)\s*x\s*(\d{1,2})$/i))) { name = m[1]; qty = Number(m[2]); }
     name = clean(name, 100);
-    if (name.length >= 2) items.push({ name, brand: "", genericName: "", quantity: clampInt(qty, 1, 50), dosage: "", size: clean(size, 30) });
+    if (name.length >= 2) items.push({ name, brand: "", genericName: "", quantity: clampInt(qty, 1, 50), dosage: "", size: clean(size, 30), belongsTo: "" });
   }
   return { items, customerNotes: "" };
 }
@@ -543,6 +544,7 @@ async function parseOrder({ category, imageBuffer, mimeType = "image/jpeg", text
 
   const ck = cacheKey(category, textPrompt, imageBuffer);
   const hit = parseCache.get(ck);
+  console.log("hit:", hit, "key:", ck);
   if (hit && hit.exp > Date.now()) return { ...hit.value, parsedBy: hit.value.parsedBy + " (cached)" };
 
   try {
@@ -564,8 +566,10 @@ async function parseOrder({ category, imageBuffer, mimeType = "image/jpeg", text
     const text = data.choices?.[0]?.message?.content || "";
     const result = { ...sanitize(extractJson(text)), parsedBy: data.model || MODELS[0] };
     if (result.items.length) {                                       // khali/ghalat result cache nahi karte
+      console.log(`[AI] parsed ${result.items.length} items via ${result.parsedBy}`);
       if (parseCache.size >= 200) parseCache.delete(parseCache.keys().next().value);
       parseCache.set(ck, { value: result, exp: Date.now() + PARSE_TTL_MS });
+      console.log(`[AI] cache size: ${parseCache}, TTL: ${PARSE_TTL_MS / 1000}s`);
     }
     return result;
   } catch (err) {
