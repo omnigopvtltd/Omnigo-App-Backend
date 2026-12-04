@@ -13,7 +13,7 @@ const DEFAULT_LIMIT = 20;
 
 // Available product ki tareef (Product schema: isAvailable + status active/inactive). .env se badal sakte han.
 function readFilter() {
-  try { if (process.env.PRODUCT_ACTIVE_FILTER) console.log("Using custom product filter", process.env.PRODUCT_ACTIVE_FILTER); return JSON.parse(process.env.PRODUCT_ACTIVE_FILTER); }
+  try { if (process.env.PRODUCT_ACTIVE_FILTER) return JSON.parse(process.env.PRODUCT_ACTIVE_FILTER); }
   catch (e) { console.error("[Matcher] PRODUCT_ACTIVE_FILTER valid JSON nahi, default use ho raha ha"); }
   // if (category === "pharmacy") return { isAvailable: { $ne: false }, status: { $ne: "inactive" }, belongsTo: { $in: ["medicine", "pharmacy"] } };
   return { isAvailable: { $ne: false }, status: { $ne: "inactive" } };
