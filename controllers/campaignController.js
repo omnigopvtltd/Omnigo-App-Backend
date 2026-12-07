@@ -100,29 +100,35 @@ exports.createCampaign = async (req, res) => {
         }))
       : [];
 
-       let sanitizedFreeItemId = null;
-  if (rawOfferDetails.freeItemId) {
-    const fItem = rawOfferDetails.freeItemId;
-    sanitizedFreeItemId = {
-      product: fItem.product || fItem.productId || (typeof fItem === "string" ? fItem : null),
-      customItemName: fItem.customItemName || "",
-      quantity: Number(fItem.quantity) || 1,
-      allowedVariations: Array.isArray(fItem.allowedVariations)
-        ? fItem.allowedVariations.map((v) => ({
-            title: v.title || "",
-            selectedOption: v.selectedOption || v.name || "",
-            price: Number(v.price) || 0,
-          }))
-        : [],
-      allowedAddOns: Array.isArray(fItem.allowedAddOns)
-        ? fItem.allowedAddOns.map((a) => ({
-            name: a.name || "",
-            price: Number(a.price) || 0,
-            isMandatory: a.isMandatory !== undefined ? String(a.isMandatory) === "true" : false,
-          }))
-        : [],
-    };
-  }
+    let sanitizedFreeItemId = null;
+    if (rawOfferDetails.freeItemId) {
+      const fItem = rawOfferDetails.freeItemId;
+      sanitizedFreeItemId = {
+        product:
+          fItem.product ||
+          fItem.productId ||
+          (typeof fItem === "string" ? fItem : null),
+        customItemName: fItem.customItemName || "",
+        quantity: Number(fItem.quantity) || 1,
+        allowedVariations: Array.isArray(fItem.allowedVariations)
+          ? fItem.allowedVariations.map((v) => ({
+              title: v.title || "",
+              selectedOption: v.selectedOption || v.name || "",
+              price: Number(v.price) || 0,
+            }))
+          : [],
+        allowedAddOns: Array.isArray(fItem.allowedAddOns)
+          ? fItem.allowedAddOns.map((a) => ({
+              name: a.name || "",
+              price: Number(a.price) || 0,
+              isMandatory:
+                a.isMandatory !== undefined
+                  ? String(a.isMandatory) === "true"
+                  : false,
+            }))
+          : [],
+      };
+    }
 
     const formattedOfferDetails = {
       ...rawOfferDetails,
@@ -258,7 +264,7 @@ exports.updateCampaign = async (req, res) => {
         }));
       }
 
-      // Sanitize freeItemId 
+      // Sanitize freeItemId
       if (incomingOfferDetails.freeItemId !== undefined) {
         const fItem = incomingOfferDetails.freeItemId;
         if (fItem && typeof fItem === "object") {
@@ -277,7 +283,10 @@ exports.updateCampaign = async (req, res) => {
               ? fItem.allowedAddOns.map((a) => ({
                   name: a.name || "",
                   price: Number(a.price) || 0,
-                  isMandatory: a.isMandatory !== undefined ? String(a.isMandatory) === "true" : false,
+                  isMandatory:
+                    a.isMandatory !== undefined
+                      ? String(a.isMandatory) === "true"
+                      : false,
                 }))
               : [],
           };
@@ -329,7 +338,10 @@ exports.updateCampaign = async (req, res) => {
               ? item.allowedAddOns.map((a) => ({
                   name: a.name || "",
                   price: Number(a.price) || 0,
-                  isMandatory: a.isMandatory !== undefined ? String(a.isMandatory) === "true" : false,
+                  isMandatory:
+                    a.isMandatory !== undefined
+                      ? String(a.isMandatory) === "true"
+                      : false,
                 }))
               : [],
           }))
@@ -400,12 +412,13 @@ exports.getAllCampaigns = async (req, res) => {
       campaignType,
       branchId,
       includeExpired,
+      category,
       page = 1,
       limit = 20,
     } = req.query;
 
     const query = {};
-     const now = new Date();
+    const now = new Date();
 
     // 1. Filter out expired deals by default (unless includeExpired=true is passed)
     if (includeExpired !== "true") {
@@ -474,7 +487,13 @@ exports.getAllCampaigns = async (req, res) => {
 // Get Campaigns By Vendor (With Search, Filtering & Pagination)
 exports.getCampaignsByVendor = async (req, res) => {
   try {
-    const vendorId = req.user?.id || req.user?._id || req.params?.vendorId;
+    let vendorId;
+
+    if (req.params?.vendorId) {
+      vendorId = req.params?.vendorId;
+    } else {
+      vendorId = req.user?.id || req.user?._id || req.params?.vendorId;
+    }
 
     if (!vendorId) {
       return res.status(400).json({
