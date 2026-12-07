@@ -732,7 +732,7 @@ exports.getOmnigoMartProducts = async (req, res) => {
       id: item._id,
       name: item.name,
       weight: item.weight,
-      image: item.image,
+      image: item.images[0], // Assuming the first image is the primary/cover photo
       description: item.description,
       price: item.price,
       quantity: item.quantity,
@@ -814,7 +814,7 @@ exports.getOmnigoMartProductsCategries = async (req, res) => {
       id: item._id,
       name: item.name,
       weight: item.weight,
-      image: item.image,
+      image: item.images[0],
       description: item.description,
       price: item.price,
       quantity: item.quantity,
@@ -1088,6 +1088,7 @@ exports.getProductsByCategory = async (req, res) => {
           _id: product._id,
           name: product.name,
           images: product.images || [],
+          weight: product.weight || "",
           price: product.price,
           discountPrice:
             dealData.hasActiveDeal === true
@@ -1184,6 +1185,7 @@ exports.getProductsByType = async (req, res) => {
           _id: product._id,
           name: product.name,
           images: product.images || [],
+          weight: product.weight || "",
           price: product.price,
           discountPrice:
             dealData.hasActiveDeal == true
@@ -1380,6 +1382,7 @@ exports.getProductsByVendorCategories = async (req, res) => {
         name: product.name,
         images: product.images || [],
         price: product.price,
+        weight: product.weight || "",
         discountPrice:
           dealData.hasActiveDeal == true
             ? dealData.discountPrice
@@ -1610,6 +1613,7 @@ exports.getProductsByVendorSubcategories = async (req, res) => {
         name: product.name,
         images: product.images || [],
         price: product.price,
+        weight: product.weight || "",
         discountPrice:
           dealData.hasActiveDeal == true
             ? dealData.discountPrice
@@ -1720,6 +1724,7 @@ exports.getProductsByVendorTypes = async (req, res) => {
         name: product.name,
         images: product.images || [],
         price: product.price,
+        weight: product.weight || "",
         discountPrice:
           dealData.hasActiveDeal == true
             ? dealData.discountPrice
@@ -1785,7 +1790,7 @@ exports.getProductsByHomeChefTypes = async (req, res) => {
     if (type) query.type = type;
 
     const products = await Product.find({ homeChefId, ...query }).select(
-      "name images price description type",
+      "name images price weight description type",
     );
 
     return res.status(200).json({
@@ -2410,6 +2415,7 @@ exports.getPreviouslyOrderedItemsByCategory = async (req, res) => {
             ? product.images[0]
             : product.image || "",
         price: product.price,
+        weight: product.weight || "",
         discountPrice: product.discountPrice || null,
         isFavourite: product.isFavourite || false,
         rating: product.rating || { average: 0, count: 0 },
