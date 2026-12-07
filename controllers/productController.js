@@ -1033,7 +1033,7 @@ exports.getProductsByCategory = async (req, res) => {
     // 1. Fetch products
     const products = await Product.find(query)
       .select(
-        "name images price discountPrice tags category subcategory rating isAvailable isFavourite vendorId belongsTo chefId",
+        "name images price weight discountPrice tags category subcategory rating isAvailable isFavourite vendorId belongsTo chefId",
       )
       .sort(sort)
       .skip(skip)
@@ -1145,7 +1145,7 @@ exports.getProductsByType = async (req, res) => {
     const products = await Product.find(query)
       .populate("vendorId", "businessName logo deliveryTime")
       .select(
-        "name images price discountPrice rating vendorId homeChefId belongsTo type isFavourite isAvailable category",
+        "name images price weight discountPrice rating vendorId homeChefId belongsTo type isFavourite isAvailable category",
       );
 
     // 2. Fetch ALL Active Deals & Campaigns
@@ -1337,7 +1337,7 @@ exports.getProductsByVendorCategories = async (req, res) => {
     }
 
     const products = await Product.find(query)
-      .select("name images price description category")
+      .select("name images weight price description category")
       .lean();
 
     const vendorIds = products.map((p) => p.vendorId).filter(Boolean);
@@ -1566,7 +1566,7 @@ exports.getProductsByVendorSubcategories = async (req, res) => {
     }
 
     const products = await Product.find(query).select(
-      "name images price discountPrice description rating isAvailable subcategory category vendorId chefId",
+      "name images weight price discountPrice description rating isAvailable subcategory category vendorId chefId",
     );
 
     const vendorIds = products.map((p) => p.vendorId).filter(Boolean);
@@ -1679,7 +1679,7 @@ exports.getProductsByVendorTypes = async (req, res) => {
     if (type.toLowerCase()) query.type = type.toLowerCase();
 
     const products = await Product.find({ vendorId, ...query }).select(
-      "name images price description",
+      "name images weight price description",
     );
 
     const vendorIds = products.map((p) => p.vendorId).filter(Boolean);
@@ -1913,7 +1913,7 @@ exports.getProductDetails = async (req, res) => {
   try {
     const productDoc = await Product.findById(req.params.id)
       .select(
-        "name images description rating price discountPrice addOns variations isAvailable belongsTo isFavourite vendorId",
+        "name images weight description rating price discountPrice addOns variations isAvailable belongsTo isFavourite vendorId",
       )
       .populate("vendorId", "businessName logo status commissionRate")
       .lean();
@@ -2264,7 +2264,7 @@ exports.getPreviouslyOrderedItems = async (req, res) => {
     const [products, deals, campaigns] = await Promise.all([
       Product.find({ _id: { $in: uniqueProductIds }, isAvailable: true })
         .populate("vendorId", "businessName logo rating offer")
-        .select("name image images price rating isFavourite vendorId"),
+        .select("name image images weight price rating isFavourite vendorId"),
       Deal.find({
         _id: { $in: uniqueProductIds },
         endDate: { $gte: now },
