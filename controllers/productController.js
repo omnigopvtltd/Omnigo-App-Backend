@@ -2148,13 +2148,8 @@ exports.updateProduct = async (req, res) => {
 // =====================================
 exports.toggleAvailability = async (req, res) => {
   try {
-    const { isAvailable } = req.body;
-
-    const product = await Product.findByIdAndUpdate(
-      req.params.id,
-      { isAvailable: !!isAvailable },
-      { new: true },
-    );
+    // 1. Pehle product fetch karein taake current status mil sake
+    const product = await Product.findById(req.params.id);
 
     if (!product) {
       return res.status(404).json({
@@ -2163,8 +2158,21 @@ exports.toggleAvailability = async (req, res) => {
       });
     }
 
+    // 2. Agar body mein isAvailable bheja gaya hai to wo use karein, warna current value ko toggle karein
+    const hasExplicitValue =
+      req.body && typeof req.body.isAvailable !== "undefined";
+
+    product.isAvailable = hasExplicitValue
+      ? Boolean(req.body.isAvailable)
+      : !product.isAvailable;
+
+    await product.save();
+
+    console.log("Product availability updated:", product);
+
+    // 3. Firestore sync
     try {
-      const db = getFirestore(); // Uses app initialized in your existing firebase file
+      const db = getFirestore();
       await db
         .collection("products")
         .doc(req.params.id.toString())
@@ -2174,8 +2182,9 @@ exports.toggleAvailability = async (req, res) => {
             isAvailable: Boolean(product.isAvailable),
             updatedAt: new Date().toISOString(),
           },
-          { merge: true },
+          { merge: true }
         );
+      console.log("Saved in firestore successfully");
     } catch (fbErr) {
       console.error("Firebase Sync Warning:", fbErr.message);
     }
