@@ -400,6 +400,15 @@ exports.updateCampaign = async (req, res) => {
             console.log("Campaign is within the active time range.");
             campaign.isActive = String(req.body.isActive) === "true";
           }
+          else {
+            console.log("Campaign is not within the active time range.");
+            campaign.isActive = false;
+          }
+        }
+
+        else {
+          console.log("Campaign is not within the active date range.");
+          campaign.isActive = false;
         }
       }
     }
