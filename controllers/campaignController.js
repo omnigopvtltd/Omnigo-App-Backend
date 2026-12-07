@@ -387,8 +387,22 @@ exports.updateCampaign = async (req, res) => {
       campaign.perCustomerLimit = req.body.perCustomerLimit
         ? Number(req.body.perCustomerLimit)
         : null;
-    if (req.body.isActive !== undefined)
-      campaign.isActive = String(req.body.isActive) === "true";
+    if (req.body.isActive !== undefined) {
+      if(req.body.startDate && req.body.endDate) {
+        console.log("Checking campaign active status based on dates and times...", req.body.startDate, req.body.endDate, req.body.startTime, req.body.endTime);
+        const now = new Date();
+        const startDate = new Date(req.body.startDate);
+        const endDate = new Date(req.body.endDate);
+        const startTime = req.body.startTime ? new Date(`1970-01-01T${req.body.startTime}Z`) : null;
+        const endTime = req.body.endTime ? new Date(`1970-01-01T${req.body.endTime}Z`) : null;
+        if (startDate <= now && now <= endDate) {
+          if (startTime && endTime) {
+            console.log("Campaign is within the active time range.");
+            campaign.isActive = String(req.body.isActive) === "true";
+          }
+        }
+      }
+    }
 
     await campaign.save();
 
