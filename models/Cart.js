@@ -115,6 +115,7 @@ const cartSchema = new mongoose.Schema(
         ],
         serving: { type: String, default: "full" },
         isVeg: { type: Boolean, default: false },
+        isAvailable: { type: Boolean, default: false },
         total: Number,
       },
     ],
