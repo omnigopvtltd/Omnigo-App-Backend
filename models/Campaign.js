@@ -156,7 +156,7 @@ const campaignSchema = new mongoose.Schema(
     applicableCategories: [
       {
         type: mongoose.Schema.Types.ObjectId,
-        ref: "Category",
+        ref: "FoodCategories",
       },
     ],
     applicableProducts: [
