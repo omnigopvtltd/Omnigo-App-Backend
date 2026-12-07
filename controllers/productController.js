@@ -1152,34 +1152,38 @@ exports.getProductsByType = async (req, res) => {
     const [activeDeals, activeCampaigns] = await Promise.all([
       Deal.find({
         isActive: true,
-        appliesTo: "all_items",
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
           { startDate: { $lte: now }, endDate: { $gte: now } },
           { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
         ],
-      }).lean(),
+      })
+        .populate("applicableCategories", "name")
+        .lean(),
 
       Campaign.find({
         isActive: true,
-        appliesTo: "all_items",
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
           { startDate: { $lte: now }, endDate: { $gte: now } },
           { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
         ],
-      }).lean(),
+      })
+        .populate("applicableCategories", "name")
+        .lean(),
     ]);
 
     const activePromos = [...activeDeals, ...activeCampaigns];
 
     // 3. Map through products
-    const formattedProducts = products
-      .map((productDoc) => {
+    const formattedProducts = await Promise.all(
+      products.map(async (productDoc) => {
         const product = productDoc.toObject();
         const seller = product.vendorId || product.homeChefId;
 
         if (!seller || !seller._id) return null;
 
-        const dealData = applyUniversalDealToProduct(product, activePromos);
+        const dealData = await applyUniversalDealToProduct(product, activePromos);
 
         return {
           _id: product._id,
@@ -1203,7 +1207,7 @@ exports.getProductsByType = async (req, res) => {
             deliveryTime: seller.deliveryTime,
           },
         };
-      })
+      }))
       .filter(Boolean);
 
     return res.status(200).json({
@@ -1348,34 +1352,39 @@ exports.getProductsByVendorCategories = async (req, res) => {
 
       Deal.find({
         isActive: true,
-        appliesTo: "all_items",
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
           { startDate: { $lte: now }, endDate: { $gte: now } },
           { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
         ],
-      }).lean(),
+      })
+        .populate("applicableCategories", "name")
+        .lean(),
 
       Campaign.find({
         isActive: true,
-        appliesTo: "all_items",
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
           { startDate: { $lte: now }, endDate: { $gte: now } },
           { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
         ],
-      }).lean(),
+      })
+        .populate("applicableCategories", "name")
+        .lean(),
     ]);
 
     const activePromos = [...activeDeals, ...activeCampaigns];
     const vendorMap = new Map(vendors.map((r) => [r._id.toString(), r]));
 
     // 3. Map products with Universal Deal Calculations
-    const productsWithVendor = products.map((productDoc) => {
+    const productsWithVendor = await Promise.all(
+      products.map(async (productDoc) => {
       const product = productDoc.toObject();
       const vendor = product.vendorId
         ? vendorMap.get(product.vendorId.toString())
         : null;
 
-      const dealData = applyUniversalDealToProduct(product, activePromos);
+      const dealData = await applyUniversalDealToProduct(product, activePromos);
 
       return {
         _id: product._id,
@@ -1402,7 +1411,7 @@ exports.getProductsByVendorCategories = async (req, res) => {
             }
           : null,
       };
-    });
+    }));
 
     return res.status(200).json({
       success: true,
@@ -1579,34 +1588,39 @@ exports.getProductsByVendorSubcategories = async (req, res) => {
 
       Deal.find({
         isActive: true,
-        appliesTo: "all_items",
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
           { startDate: { $lte: now }, endDate: { $gte: now } },
           { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
         ],
-      }).lean(),
+      })
+        .populate("applicableCategories", "name")
+        .lean(),
 
       Campaign.find({
         isActive: true,
-        appliesTo: "all_items",
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
           { startDate: { $lte: now }, endDate: { $gte: now } },
           { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
         ],
-      }).lean(),
+      })
+        .populate("applicableCategories", "name")
+        .lean(),
     ]);
 
     const activePromos = [...activeDeals, ...activeCampaigns];
     const vendorMap = new Map(vendors.map((r) => [r._id.toString(), r]));
 
     // 3. Map products with Universal Deal Calculations
-    const productsWithVendor = products.map((productDoc) => {
+    const productsWithVendor = await Promise.all(
+      products.map(async (productDoc) => {
       const product = productDoc.toObject();
       const vendor = product.vendorId
         ? vendorMap.get(product.vendorId.toString())
         : null;
 
-      const dealData = applyUniversalDealToProduct(product, activePromos);
+      const dealData = await applyUniversalDealToProduct(product, activePromos);
 
       return {
         _id: product._id,
@@ -1633,7 +1647,7 @@ exports.getProductsByVendorSubcategories = async (req, res) => {
             }
           : null,
       };
-    });
+    }));
 
     return res.status(200).json({
       success: true,
@@ -1690,34 +1704,39 @@ exports.getProductsByVendorTypes = async (req, res) => {
 
       Deal.find({
         isActive: true,
-        appliesTo: "all_items",
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
           { startDate: { $lte: now }, endDate: { $gte: now } },
           { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
         ],
-      }).lean(),
+      })
+        .populate("applicableCategories", "name")
+        .lean(),
 
       Campaign.find({
         isActive: true,
-        appliesTo: "all_items",
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
           { startDate: { $lte: now }, endDate: { $gte: now } },
           { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
         ],
-      }).lean(),
+      })
+        .populate("applicableCategories", "name")
+        .lean(),
     ]);
 
     const activePromos = [...activeDeals, ...activeCampaigns];
     const vendorMap = new Map(vendors.map((r) => [r._id.toString(), r]));
 
     // 3. Map products with Universal Deal Calculations
-    const productsWithVendor = products.map((productDoc) => {
+    const productsWithVendor = await Promise.all(
+      products.map(async (productDoc) => {
       const product = productDoc.toObject();
       const vendor = product.vendorId
         ? vendorMap.get(product.vendorId.toString())
         : null;
 
-      const dealData = applyUniversalDealToProduct(product, activePromos);
+      const dealData = await applyUniversalDealToProduct(product, activePromos);
 
       return {
         _id: product._id,
@@ -1744,7 +1763,7 @@ exports.getProductsByVendorTypes = async (req, res) => {
             }
           : null,
       };
-    });
+    }));
 
     return res.status(200).json({
       success: true,
@@ -1829,27 +1848,31 @@ exports.getProductById = async (req, res) => {
 
     // 1. Fetch Active Deals/Campaigns
     const [activeDeals, activeCampaigns] = await Promise.all([
-      Deal.find({
+     Deal.find({
         isActive: true,
-        appliesTo: "all_items",
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
           { startDate: { $lte: now }, endDate: { $gte: now } },
           { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
         ],
-      }).lean(),
+      })
+        .populate("applicableCategories", "name")
+        .lean(),
 
       Campaign.find({
         isActive: true,
-        appliesTo: "all_items",
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
           { startDate: { $lte: now }, endDate: { $gte: now } },
           { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
         ],
-      }).lean(),
+      })
+        .populate("applicableCategories", "name")
+        .lean(),
     ]);
 
     const activePromos = [...activeDeals, ...activeCampaigns];
-    const dealData = applyUniversalDealToProduct(productDoc, activePromos);
+    const dealData = await applyUniversalDealToProduct(productDoc, activePromos);
 
     const formattedProduct = {
       _id: productDoc._id,
@@ -1929,27 +1952,31 @@ exports.getProductDetails = async (req, res) => {
 
     // 1. Fetch Active Deals/Campaigns
     const [activeDeals, activeCampaigns] = await Promise.all([
-      Deal.find({
+     Deal.find({
         isActive: true,
-        appliesTo: "all_items",
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
           { startDate: { $lte: now }, endDate: { $gte: now } },
           { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
         ],
-      }).lean(),
+      })
+        .populate("applicableCategories", "name")
+        .lean(),
 
       Campaign.find({
         isActive: true,
-        appliesTo: "all_items",
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
           { startDate: { $lte: now }, endDate: { $gte: now } },
           { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
         ],
-      }).lean(),
+      })
+        .populate("applicableCategories", "name")
+        .lean(),
     ]);
 
     const activePromos = [...activeDeals, ...activeCampaigns];
-    const dealData = applyUniversalDealToProduct(productDoc, activePromos);
+    const dealData = await applyUniversalDealToProduct(productDoc, activePromos);
 
     const formattedProduct = {
       _id: productDoc._id,
