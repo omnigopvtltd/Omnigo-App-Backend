@@ -750,6 +750,8 @@ exports.getOmnigoMartProducts = async (req, res) => {
       Product.countDocuments(query),
     ]);
 
+    const totalPages = Math.ceil(total / limitNum) || 1;
+
     const formattedProducts = products.map((item) => ({
       id: item._id,
       name: item.name,
@@ -766,9 +768,14 @@ exports.getOmnigoMartProducts = async (req, res) => {
     return res.status(200).json({
       success: true,
       count: products.length,
-      total,
-      page: pageNum,
-      totalPages: Math.ceil(total / limitNum) || 1,
+      pagination: {
+        currentPage: pageNum,
+        limit: limitNum,
+        totalItems: total,
+        totalPages,
+        hasNextPage: pageNum < totalPages,
+        hasPrevPage: pageNum > 1,
+      },
       products: formattedProducts,
     });
   } catch (err) {
@@ -832,6 +839,8 @@ exports.getOmnigoMartProductsCategries = async (req, res) => {
       Product.countDocuments(query),
     ]);
 
+    const totalPages = Math.ceil(total / limitNum) || 1;
+
     const formattedProducts = products.map((item) => ({
       id: item._id,
       name: item.name,
@@ -848,9 +857,14 @@ exports.getOmnigoMartProductsCategries = async (req, res) => {
     return res.status(200).json({
       success: true,
       count: products.length,
-      total,
-      page: pageNum,
-      totalPages: Math.ceil(total / limitNum) || 1,
+      pagination: {
+        currentPage: pageNum,
+        limit: limitNum,
+        totalItems: total,
+        totalPages,
+        hasNextPage: pageNum < totalPages,
+        hasPrevPage: pageNum > 1,
+      },
       products: formattedProducts,
     });
   } catch (err) {
@@ -1056,16 +1070,6 @@ exports.getProductsByCategory = async (req, res) => {
     const sort =
       sortBy === "_id" ? { _id: order } : { [sortBy]: order, _id: order };
 
-    console.log(
-      "QUERY:",
-      query,
-      "SORT:",
-      sort,
-      "SKIP:",
-      skip,
-      "LIMIT:",
-      limitNum,
-    );
     // 1. Fetch products
     const products = await Product.find(query)
       .select(
@@ -1073,11 +1077,12 @@ exports.getProductsByCategory = async (req, res) => {
       )
       .sort(sort)
       .skip(skip)
-      .limit(limitNum)
-      .lean();
-    // .lean();
+      .limit(limitNum);
+    
 
-    console.log("Fetched Products:", products.length);
+  const total = await Product.countDocuments(query);
+  const totalPages = Math.ceil(total / limitNum) || 1;
+
     const vendorIds = products.map((p) => p.vendorId).filter(Boolean);
 
     // 2. Fetch Vendors & Active Deals/Campaigns (all_items + category)
@@ -1113,7 +1118,7 @@ exports.getProductsByCategory = async (req, res) => {
     // 3. Map products with Universal Deal Calculations
     const productsWithVendor = await Promise.all(
       products.map(async (productDoc) => {
-        const product = productDoc;
+        const product = productDoc.toObject();
         const vendor = product.vendorId
           ? vendorMap.get(product.vendorId.toString())
           : null;
@@ -1155,6 +1160,14 @@ exports.getProductsByCategory = async (req, res) => {
     return res.status(200).json({
       success: true,
       count: productsWithVendor.length,
+      pagination: {
+        currentPage: pageNum,
+        limit: limitNum,
+        totalItems: total,
+        totalPages,
+        hasNextPage: pageNum < totalPages,
+        hasPrevPage: pageNum > 1,
+      },
       data: productsWithVendor,
     });
   } catch (err) {
