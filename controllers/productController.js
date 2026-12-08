@@ -81,11 +81,11 @@ const applyUniversalDealToProduct = async (productObj, activePromos = []) => {
         }),
       );
 
-      console.log("Matched Results ", matchResults);
+      // console.log("Matched Results ", matchResults);
       const isMatched = matchResults.some(Boolean);
-      console.log(isMatched);
+      // console.log(isMatched);
       if (isMatched) {
-        console.log("CATEGORY PROMO MATCHED:", promo);
+        // console.log("CATEGORY PROMO MATCHED:", promo);
         categoryPromos.push(promo);
       }
     }
@@ -100,10 +100,10 @@ const applyUniversalDealToProduct = async (productObj, activePromos = []) => {
   if (itemSpecificPromos.length > 0) {
     candidatePromos = itemSpecificPromos;
   } else if (categoryPromos.length > 0) {
-    console.log(
-      "CATEGORY PROMOS FOUND:",
-      categoryPromos.map((p) => p._id),
-    );
+    // console.log(
+    //   "CATEGORY PROMOS FOUND:",
+    //   categoryPromos.map((p) => p._id),
+    // );
     candidatePromos = categoryPromos;
   } else {
     candidatePromos = storeWidePromos;
@@ -114,7 +114,12 @@ const applyUniversalDealToProduct = async (productObj, activePromos = []) => {
   let hasActiveDeal = false;
   let dealTag = null;
 
-console.log("Candidate Promos for Product", productObj._id, candidatePromos, candidatePromos.map((p) => p._id));
+  // console.log(
+  //   "Candidate Promos for Product",
+  //   productObj._id,
+  //   candidatePromos,
+  //   candidatePromos.map((p) => p._id),
+  // );
   candidatePromos.forEach((promo) => {
     const offer = promo.offerDetails || {};
     const discountType =
@@ -152,7 +157,13 @@ console.log("Candidate Promos for Product", productObj._id, candidatePromos, can
     }
   });
 
-  console.log("Best Deal for Product", productObj._id, bestDiscountPrice, hasActiveDeal, dealTag);
+  // console.log(
+  //   "Best Deal for Product",
+  //   productObj._id,
+  //   bestDiscountPrice,
+  //   hasActiveDeal,
+  //   dealTag,
+  // );
   return {
     discountPrice: bestDiscountPrice,
     hasActiveDeal,
@@ -531,10 +542,13 @@ exports.getAllProducts = async (req, res) => {
       query.$or = [{ name: regex }, { category: regex }, { tags: regex }];
     }
 
-    const pageNum = Math.max(parseInt(page, 10) || 1, 1);
+   const pageNum = Math.max(parseInt(page, 10) || 1, 1);
     const limitNum = Math.max(parseInt(limit, 10) || 20, 1);
     const skip = (pageNum - 1) * limitNum;
-    const sort = { [sortBy]: sortOrder === "asc" ? 1 : -1 };
+    const order = sortOrder === "asc" ? 1 : -1;
+
+    // Secondary sort (_id) lazmi lagayein taake pagination stable rahe
+    const sort = sortBy === "_id" ? { _id: order } : { [sortBy]: order, _id: order };
 
     // 1. Fetch Products
     const [products, total] = await Promise.all([
@@ -1025,20 +1039,27 @@ exports.getProductsByCategory = async (req, res) => {
       query.$or = [{ name: regex }, { category: regex }, { tags: regex }];
     }
 
-    const pageNum = Math.max(parseInt(page, 10) || 1, 1);
+  const pageNum = Math.max(parseInt(page, 10) || 1, 1);
     const limitNum = Math.max(parseInt(limit, 10) || 20, 1);
     const skip = (pageNum - 1) * limitNum;
-    const sort = { [sortBy]: sortOrder === "asc" ? 1 : -1 };
+    const order = sortOrder === "asc" ? 1 : -1;
 
+    // Secondary sort (_id) lazmi lagayein taake pagination stable rahe
+    const sort = sortBy === "_id" ? { _id: order } : { [sortBy]: order, _id: order };
+
+    console.log("QUERY:", query, "SORT:", sort, "SKIP:", skip, "LIMIT:", limitNum);
     // 1. Fetch products
     const products = await Product.find(query)
       .select(
         "name images price weight discountPrice tags category subcategory rating isAvailable isFavourite vendorId belongsTo chefId",
       )
-      .sort(sort)
-      .skip(skip)
-      .limit(limitNum);
+        .sort(sort)
+        .skip(skip)
+        .limit(limitNum)
+        .lean();
+      // .lean();
 
+      console.log("Fetched Products:", products.length);
     const vendorIds = products.map((p) => p.vendorId).filter(Boolean);
 
     // 2. Fetch Vendors & Active Deals/Campaigns (all_items + category)
@@ -1071,10 +1092,10 @@ exports.getProductsByCategory = async (req, res) => {
     const activePromos = [...activeDeals, ...activeCampaigns];
     const vendorMap = new Map(vendors.map((r) => [r._id.toString(), r]));
 
-   // 3. Map products with Universal Deal Calculations
+    // 3. Map products with Universal Deal Calculations
     const productsWithVendor = await Promise.all(
       products.map(async (productDoc) => {
-        const product = productDoc.toObject();
+        const product = productDoc;
         const vendor = product.vendorId
           ? vendorMap.get(product.vendorId.toString())
           : null;
@@ -1183,7 +1204,10 @@ exports.getProductsByType = async (req, res) => {
 
         if (!seller || !seller._id) return null;
 
-        const dealData = await applyUniversalDealToProduct(product, activePromos);
+        const dealData = await applyUniversalDealToProduct(
+          product,
+          activePromos,
+        );
 
         return {
           _id: product._id,
@@ -1207,8 +1231,8 @@ exports.getProductsByType = async (req, res) => {
             deliveryTime: seller.deliveryTime,
           },
         };
-      }))
-      .filter(Boolean);
+      }),
+    ).filter(Boolean);
 
     return res.status(200).json({
       success: true,
@@ -1379,39 +1403,43 @@ exports.getProductsByVendorCategories = async (req, res) => {
     // 3. Map products with Universal Deal Calculations
     const productsWithVendor = await Promise.all(
       products.map(async (productDoc) => {
-      const product = productDoc.toObject();
-      const vendor = product.vendorId
-        ? vendorMap.get(product.vendorId.toString())
-        : null;
+        const product = productDoc.toObject();
+        const vendor = product.vendorId
+          ? vendorMap.get(product.vendorId.toString())
+          : null;
 
-      const dealData = await applyUniversalDealToProduct(product, activePromos);
+        const dealData = await applyUniversalDealToProduct(
+          product,
+          activePromos,
+        );
 
-      return {
-        _id: product._id,
-        name: product.name,
-        images: product.images || [],
-        price: product.price,
-        weight: product.weight || "",
-        discountPrice:
-          dealData.hasActiveDeal == true
-            ? dealData.discountPrice
-            : product.discountPrice || 0,
-        hasActiveDeal: dealData.hasActiveDeal,
-        tag: dealData.tag,
-        category: product.category,
-        subcategory: product.subcategory,
-        rating: product.rating,
-        isAvailable: product.isAvailable,
-        isFavourite: Boolean(product.isFavourite),
-        vendor: vendor
-          ? {
-              _id: vendor._id,
-              name: vendor.businessName,
-              logo: vendor.logo,
-            }
-          : null,
-      };
-    }));
+        return {
+          _id: product._id,
+          name: product.name,
+          images: product.images || [],
+          price: product.price,
+          weight: product.weight || "",
+          discountPrice:
+            dealData.hasActiveDeal == true
+              ? dealData.discountPrice
+              : product.discountPrice || 0,
+          hasActiveDeal: dealData.hasActiveDeal,
+          tag: dealData.tag,
+          category: product.category,
+          subcategory: product.subcategory,
+          rating: product.rating,
+          isAvailable: product.isAvailable,
+          isFavourite: Boolean(product.isFavourite),
+          vendor: vendor
+            ? {
+                _id: vendor._id,
+                name: vendor.businessName,
+                logo: vendor.logo,
+              }
+            : null,
+        };
+      }),
+    );
 
     return res.status(200).json({
       success: true,
@@ -1615,39 +1643,43 @@ exports.getProductsByVendorSubcategories = async (req, res) => {
     // 3. Map products with Universal Deal Calculations
     const productsWithVendor = await Promise.all(
       products.map(async (productDoc) => {
-      const product = productDoc.toObject();
-      const vendor = product.vendorId
-        ? vendorMap.get(product.vendorId.toString())
-        : null;
+        const product = productDoc.toObject();
+        const vendor = product.vendorId
+          ? vendorMap.get(product.vendorId.toString())
+          : null;
 
-      const dealData = await applyUniversalDealToProduct(product, activePromos);
+        const dealData = await applyUniversalDealToProduct(
+          product,
+          activePromos,
+        );
 
-      return {
-        _id: product._id,
-        name: product.name,
-        images: product.images || [],
-        price: product.price,
-        weight: product.weight || "",
-        discountPrice:
-          dealData.hasActiveDeal == true
-            ? dealData.discountPrice
-            : product.discountPrice || 0,
-        hasActiveDeal: dealData.hasActiveDeal,
-        tag: dealData.tag,
-        category: product.category,
-        subcategory: product.subcategory,
-        rating: product.rating,
-        isAvailable: product.isAvailable,
-        isFavourite: Boolean(product.isFavourite),
-        vendor: vendor
-          ? {
-              _id: vendor._id,
-              name: vendor.businessName,
-              logo: vendor.logo,
-            }
-          : null,
-      };
-    }));
+        return {
+          _id: product._id,
+          name: product.name,
+          images: product.images || [],
+          price: product.price,
+          weight: product.weight || "",
+          discountPrice:
+            dealData.hasActiveDeal == true
+              ? dealData.discountPrice
+              : product.discountPrice || 0,
+          hasActiveDeal: dealData.hasActiveDeal,
+          tag: dealData.tag,
+          category: product.category,
+          subcategory: product.subcategory,
+          rating: product.rating,
+          isAvailable: product.isAvailable,
+          isFavourite: Boolean(product.isFavourite),
+          vendor: vendor
+            ? {
+                _id: vendor._id,
+                name: vendor.businessName,
+                logo: vendor.logo,
+              }
+            : null,
+        };
+      }),
+    );
 
     return res.status(200).json({
       success: true,
@@ -1731,39 +1763,43 @@ exports.getProductsByVendorTypes = async (req, res) => {
     // 3. Map products with Universal Deal Calculations
     const productsWithVendor = await Promise.all(
       products.map(async (productDoc) => {
-      const product = productDoc.toObject();
-      const vendor = product.vendorId
-        ? vendorMap.get(product.vendorId.toString())
-        : null;
+        const product = productDoc.toObject();
+        const vendor = product.vendorId
+          ? vendorMap.get(product.vendorId.toString())
+          : null;
 
-      const dealData = await applyUniversalDealToProduct(product, activePromos);
+        const dealData = await applyUniversalDealToProduct(
+          product,
+          activePromos,
+        );
 
-      return {
-        _id: product._id,
-        name: product.name,
-        images: product.images || [],
-        price: product.price,
-        weight: product.weight || "",
-        discountPrice:
-          dealData.hasActiveDeal == true
-            ? dealData.discountPrice
-            : product.discountPrice || 0,
-        hasActiveDeal: dealData.hasActiveDeal,
-        tag: dealData.tag,
-        category: product.category,
-        subcategory: product.subcategory,
-        rating: product.rating,
-        isAvailable: product.isAvailable,
-        isFavourite: Boolean(product.isFavourite),
-        vendor: vendor
-          ? {
-              _id: vendor._id,
-              name: vendor.businessName,
-              logo: vendor.logo,
-            }
-          : null,
-      };
-    }));
+        return {
+          _id: product._id,
+          name: product.name,
+          images: product.images || [],
+          price: product.price,
+          weight: product.weight || "",
+          discountPrice:
+            dealData.hasActiveDeal == true
+              ? dealData.discountPrice
+              : product.discountPrice || 0,
+          hasActiveDeal: dealData.hasActiveDeal,
+          tag: dealData.tag,
+          category: product.category,
+          subcategory: product.subcategory,
+          rating: product.rating,
+          isAvailable: product.isAvailable,
+          isFavourite: Boolean(product.isFavourite),
+          vendor: vendor
+            ? {
+                _id: vendor._id,
+                name: vendor.businessName,
+                logo: vendor.logo,
+              }
+            : null,
+        };
+      }),
+    );
 
     return res.status(200).json({
       success: true,
@@ -1848,7 +1884,7 @@ exports.getProductById = async (req, res) => {
 
     // 1. Fetch Active Deals/Campaigns
     const [activeDeals, activeCampaigns] = await Promise.all([
-     Deal.find({
+      Deal.find({
         isActive: true,
         appliesTo: { $in: ["all_items", "category"] },
         $or: [
@@ -1872,7 +1908,10 @@ exports.getProductById = async (req, res) => {
     ]);
 
     const activePromos = [...activeDeals, ...activeCampaigns];
-    const dealData = await applyUniversalDealToProduct(productDoc, activePromos);
+    const dealData = await applyUniversalDealToProduct(
+      productDoc,
+      activePromos,
+    );
 
     const formattedProduct = {
       _id: productDoc._id,
@@ -1952,7 +1991,7 @@ exports.getProductDetails = async (req, res) => {
 
     // 1. Fetch Active Deals/Campaigns
     const [activeDeals, activeCampaigns] = await Promise.all([
-     Deal.find({
+      Deal.find({
         isActive: true,
         appliesTo: { $in: ["all_items", "category"] },
         $or: [
@@ -1976,7 +2015,10 @@ exports.getProductDetails = async (req, res) => {
     ]);
 
     const activePromos = [...activeDeals, ...activeCampaigns];
-    const dealData = await applyUniversalDealToProduct(productDoc, activePromos);
+    const dealData = await applyUniversalDealToProduct(
+      productDoc,
+      activePromos,
+    );
 
     const formattedProduct = {
       _id: productDoc._id,
@@ -2209,7 +2251,7 @@ exports.toggleAvailability = async (req, res) => {
             isAvailable: Boolean(product.isAvailable),
             updatedAt: new Date().toISOString(),
           },
-          { merge: true }
+          { merge: true },
         );
       console.log("Saved in firestore successfully");
     } catch (fbErr) {
