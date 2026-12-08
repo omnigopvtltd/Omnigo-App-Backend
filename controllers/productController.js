@@ -542,13 +542,14 @@ exports.getAllProducts = async (req, res) => {
       query.$or = [{ name: regex }, { category: regex }, { tags: regex }];
     }
 
-   const pageNum = Math.max(parseInt(page, 10) || 1, 1);
+    const pageNum = Math.max(parseInt(page, 10) || 1, 1);
     const limitNum = Math.max(parseInt(limit, 10) || 20, 1);
     const skip = (pageNum - 1) * limitNum;
     const order = sortOrder === "asc" ? 1 : -1;
 
     // Secondary sort (_id) lazmi lagayein taake pagination stable rahe
-    const sort = sortBy === "_id" ? { _id: order } : { [sortBy]: order, _id: order };
+    const sort =
+      sortBy === "_id" ? { _id: order } : { [sortBy]: order, _id: order };
 
     // 1. Fetch Products
     const [products, total] = await Promise.all([
@@ -560,6 +561,8 @@ exports.getAllProducts = async (req, res) => {
         .lean(),
       Product.countDocuments(query),
     ]);
+
+    let totalPages = Math.ceil(total / limitNum) || 1;
 
     // 2. Fetch Active Deals
     const now = new Date();
@@ -681,9 +684,14 @@ exports.getAllProducts = async (req, res) => {
     return res.status(200).json({
       success: true,
       count: enrichedProducts.length,
-      total,
-      page: pageNum,
-      totalPages: Math.ceil(total / limitNum) || 1,
+      pagination: {
+        currentPage: pageNum,
+        limit: limitNum,
+        totalItems: total,
+        totalPages,
+        hasNextPage: pageNum < totalPages,
+        hasPrevPage: pageNum > 1,
+      },
       products: enrichedProducts,
     });
   } catch (err) {
@@ -1039,27 +1047,37 @@ exports.getProductsByCategory = async (req, res) => {
       query.$or = [{ name: regex }, { category: regex }, { tags: regex }];
     }
 
-  const pageNum = Math.max(parseInt(page, 10) || 1, 1);
+    const pageNum = Math.max(parseInt(page, 10) || 1, 1);
     const limitNum = Math.max(parseInt(limit, 10) || 20, 1);
     const skip = (pageNum - 1) * limitNum;
     const order = sortOrder === "asc" ? 1 : -1;
 
     // Secondary sort (_id) lazmi lagayein taake pagination stable rahe
-    const sort = sortBy === "_id" ? { _id: order } : { [sortBy]: order, _id: order };
+    const sort =
+      sortBy === "_id" ? { _id: order } : { [sortBy]: order, _id: order };
 
-    console.log("QUERY:", query, "SORT:", sort, "SKIP:", skip, "LIMIT:", limitNum);
+    console.log(
+      "QUERY:",
+      query,
+      "SORT:",
+      sort,
+      "SKIP:",
+      skip,
+      "LIMIT:",
+      limitNum,
+    );
     // 1. Fetch products
     const products = await Product.find(query)
       .select(
         "name images price weight discountPrice tags category subcategory rating isAvailable isFavourite vendorId belongsTo chefId",
       )
-        .sort(sort)
-        .skip(skip)
-        .limit(limitNum)
-        .lean();
-      // .lean();
+      .sort(sort)
+      .skip(skip)
+      .limit(limitNum)
+      .lean();
+    // .lean();
 
-      console.log("Fetched Products:", products.length);
+    console.log("Fetched Products:", products.length);
     const vendorIds = products.map((p) => p.vendorId).filter(Boolean);
 
     // 2. Fetch Vendors & Active Deals/Campaigns (all_items + category)
