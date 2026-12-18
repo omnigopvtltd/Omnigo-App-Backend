@@ -1184,7 +1184,13 @@ exports.getProductsByCategory = async (req, res) => {
 // =====================================
 exports.getProductsByType = async (req, res) => {
   try {
-    const { type } = req.query;
+    const { 
+      type,
+      page = 1,
+      limit = 10,
+      sortBy = "createdAt",
+      sortOrder = "desc", 
+    } = req.query;
     const now = new Date();
 
     const query = {
@@ -1193,12 +1199,24 @@ exports.getProductsByType = async (req, res) => {
 
     if (type) query.type = type.toLowerCase();
 
+    const pageNum = Math.max(parseInt(page, 10) || 1, 1);
+    const limitNum = Math.max(parseInt(limit, 10) || 20, 1);
+    const skip = (pageNum - 1) * limitNum;
+    const order = sortOrder === "asc" ? 1 : -1;
+
+    // Secondary sort (_id) lazmi lagayein taake pagination stable rahe
+    const sort =
+      sortBy === "_id" ? { _id: order } : { [sortBy]: order, _id: order };
+
     // 1. Fetch products
     const products = await Product.find(query)
       .populate("vendorId", "businessName logo deliveryTime")
       .select(
         "name images price weight discountPrice rating vendorId homeChefId belongsTo type isFavourite isAvailable category",
-      );
+      )
+      .sort(sort)
+      .skip(skip)
+      .limit(limitNum);
 
     // 2. Fetch ALL Active Deals & Campaigns
     const [activeDeals, activeCampaigns] = await Promise.all([
@@ -1268,6 +1286,14 @@ exports.getProductsByType = async (req, res) => {
     return res.status(200).json({
       success: true,
       count: formattedProducts.length,
+      pagination: {
+        currentPage: pageNum,
+        limit: limitNum,
+        totalItems: total,
+        totalPages,
+        hasNextPage: pageNum < totalPages,
+        hasPrevPage: pageNum > 1,
+      },
       data: formattedProducts,
     });
   } catch (err) {
