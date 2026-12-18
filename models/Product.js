@@ -17,6 +17,7 @@ const productSchema = new mongoose.Schema(
         "pharmacy",
         "stationary",
         "bakery",
+        "mart",
       ],
       required: true,
     },

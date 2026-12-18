@@ -266,6 +266,7 @@ exports.addToCart = async (req, res) => {
           addOns: incomingAddOns,
           serving: newItem.serving || "full",
           isVeg: newItem.isVeg ?? matchedEntity.isVeg ?? false,
+          isAvailable: newItem.isAvailable ?? matchedEntity.isAvailable ?? false,
           total: lineItemTotal,
         };
 
@@ -570,6 +571,7 @@ exports.bulkAddToCart = async (req, res) => {
           serving: product.serving,
           isVeg: product.isVeg,
           description: product.description,
+          isAvailable: product.isAvailable,
         });
       }
     }
