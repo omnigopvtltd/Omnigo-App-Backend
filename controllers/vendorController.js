@@ -2424,46 +2424,76 @@ exports.getVendors = async (req, res) => {
 // =======================
 exports.getAllVendors = async (req, res) => {
   try {
-    const { status, search, type } = req.query;
+    const { status, search, type, page, limit } = req.query;
 
     const filter = {};
 
-    // 1. Filter by Status (active/blocked)
+    // 1. Filter by Status (verificationStatus or blocked/active)
     if (status && status !== "all") {
-      if (status === "blocked") filter.isBlocked = true;
-      if (status === "active") filter.isBlocked = false;
+      if (status === "blocked") {
+        filter.isBlocked = true;
+      } else if (status === "active") {
+        filter.isBlocked = false;
+      } else if (["pending", "approved", "rejected", "suspended", "draft"].includes(status)) {
+        filter.verificationStatus = status;
+      }
     }
 
     // 2. Filter by Vendor Type/Category (e.g. restaurant, grocery, etc.)
     if (type && type !== "all") {
-      // RegEx se case-insensitive match (e.g. "restaurant" or "restaurants")
       filter.businessType = { $regex: new RegExp(type, "i") };
     }
 
-    // 3. Search by Vendor Name
+    // 3. Search by Vendor Name / Email / Phone / Owner
     if (search && search.trim() !== "") {
-      filter.businessName = {
-        $regex: search.trim().toLowerCase(),
-        $options: "i",
-      };
+      const regex = new RegExp(search.trim(), "i");
+      filter.$or = [
+        { businessName: regex },
+        { businessEmail: regex },
+        { businessPhone: regex },
+        { ownerName: regex },
+        { category: regex },
+      ];
     }
 
-    const excludedVendors = [/^Omnigo Pharmacy$/i, /^Omnigo Mart$/i];
+    const selectFields =
+      "businessName businessEmail businessPhone ownerName logo coverImage businessType category rating businessDescription description verificationStatus status isBlocked isActive package payout createdAt";
 
-const queryFilter = {
-  ...filter,
-  businessName: { $nin: excludedVendors },
-};
+    const shouldPaginate = page !== undefined || limit !== undefined;
+    if (shouldPaginate) {
+      const pageNum = Math.max(parseInt(page, 10) || 1, 1);
+      const limitNum = Math.max(parseInt(limit, 10) || 10, 1);
+      const skip = (pageNum - 1) * limitNum;
 
-const vendors = await Vendor.find(queryFilter)
-  .select(
-    "businessName logo coverImage businessType rating businessDesicription description"
-  )
-  .sort({ createdAt: -1 });
+      const [vendors, total] = await Promise.all([
+        Vendor.find(filter)
+          .select(selectFields)
+          .sort({ createdAt: -1 })
+          .skip(skip)
+          .limit(limitNum),
+        Vendor.countDocuments(filter),
+      ]);
+
+      return res.json({
+        success: true,
+        count: vendors.length,
+        total,
+        page: pageNum,
+        totalPages: Math.ceil(total / limitNum) || 1,
+        vendors,
+      });
+    }
+
+    const vendors = await Vendor.find(filter)
+      .select(selectFields)
+      .sort({ createdAt: -1 });
 
     res.json({
       success: true,
       count: vendors.length,
+      total: vendors.length,
+      page: 1,
+      totalPages: 1,
       vendors,
     });
   } catch (err) {

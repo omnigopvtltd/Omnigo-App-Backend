@@ -2743,7 +2743,7 @@ exports.getRiderOrders = async (req, res) => {
 // =====================================
 exports.getAllOrders = async (req, res) => {
   try {
-    const { status, search } = req.query;
+    const { status, search, page, limit } = req.query;
     const filter = {};
 
     if (status && status !== "all") {
@@ -2762,9 +2762,45 @@ exports.getAllOrders = async (req, res) => {
       ];
     }
 
-    const orders = await Order.find(filter).sort({ createdAt: -1 });
+    const shouldPaginate = page !== undefined || limit !== undefined;
+    if (shouldPaginate) {
+      const pageNum = Math.max(parseInt(page, 10) || 1, 1);
+      const limitNum = Math.max(parseInt(limit, 10) || 10, 1);
+      const skip = (pageNum - 1) * limitNum;
 
-    return res.json({ success: true, count: orders.length, orders });
+      const [orders, total] = await Promise.all([
+        Order.find(filter)
+          .populate("userId", "name email phone")
+          .populate("riderId", "name phone")
+          .sort({ createdAt: -1 })
+          .skip(skip)
+          .limit(limitNum),
+        Order.countDocuments(filter),
+      ]);
+
+      return res.json({
+        success: true,
+        count: orders.length,
+        total,
+        page: pageNum,
+        totalPages: Math.ceil(total / limitNum) || 1,
+        orders,
+      });
+    }
+
+    const orders = await Order.find(filter)
+      .populate("userId", "name email phone")
+      .populate("riderId", "name phone")
+      .sort({ createdAt: -1 });
+
+    return res.json({
+      success: true,
+      count: orders.length,
+      total: orders.length,
+      page: 1,
+      totalPages: 1,
+      orders,
+    });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }

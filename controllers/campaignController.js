@@ -57,7 +57,28 @@ const getUploadedBanner = async (req) => {
 // ================= CREATE CAMPAIGN =================
 exports.createCampaign = async (req, res) => {
   try {
-    const vendorId = req.vendor?._id || req.user?._id || req.body.vendorId;
+    const parsedVendorIds = parseObjectIdArray(req.body.vendorIds);
+    const rawVendorId = req.vendor?._id || req.body.vendorId || null;
+    const vendorScope =
+      req.body.vendorScope ||
+      (parsedVendorIds.length > 0 ? "multiple" : rawVendorId ? "single" : "all");
+
+    const vendorId = vendorScope === "single" ? rawVendorId : null;
+    const vendorIds = vendorScope === "multiple" ? parsedVendorIds : [];
+
+    if (vendorScope === "single" && !vendorId) {
+      return res.status(400).json({
+        success: false,
+        message: "vendorId is required when vendorScope is 'single'.",
+      });
+    }
+    if (vendorScope === "multiple" && vendorIds.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "At least one vendor must be selected when vendorScope is 'multiple'.",
+      });
+    }
+
     const { campaignName, campaignType, startDate, endDate } = req.body;
 
     if (!campaignName || !campaignType || !startDate || !endDate) {
@@ -172,10 +193,13 @@ exports.createCampaign = async (req, res) => {
     // 4. Format Body Data
     const campaignData = {
       ...req.body,
+      vendorScope,
       vendorId,
+      vendorIds,
       branchId: req.body.branchId || null,
       campaignType: campaignType.toLowerCase(),
       campaignBanner: bannerImage || req.body.campaignBanner || "",
+      placement: req.body.placement || "home_banner",
       offerDetails: formattedOfferDetails,
       applicableCategories: parseObjectIdArray(req.body.applicableCategories),
       applicableProducts: sanitizedApplicableProducts,
@@ -358,13 +382,32 @@ exports.updateCampaign = async (req, res) => {
             );
     }
 
-    // 3. Primitive Fields Update
+    // 3. Primitive & Vendor Scope Fields Update
+    if (req.body.vendorScope !== undefined) {
+      campaign.vendorScope = req.body.vendorScope;
+    }
+    if (campaign.vendorScope === "all") {
+      campaign.vendorId = null;
+      campaign.vendorIds = [];
+    } else if (campaign.vendorScope === "multiple") {
+      campaign.vendorId = null;
+      if (req.body.vendorIds !== undefined) {
+        campaign.vendorIds = parseObjectIdArray(req.body.vendorIds);
+      }
+    } else {
+      campaign.vendorIds = [];
+      if (req.body.vendorId !== undefined) {
+        campaign.vendorId = req.body.vendorId || null;
+      }
+    }
+
     const fields = [
       "campaignName",
       "campaignType",
       "branchId",
       "description",
       "appliesTo",
+      "placement",
       "startDate",
       "endDate",
       "startTime",
@@ -467,6 +510,7 @@ exports.getAllCampaigns = async (req, res) => {
     const [campaigns, total] = await Promise.all([
       Campaign.find(query)
         .populate("vendorId", "businessName logo rating package")
+        .populate("vendorIds", "businessName logo rating package")
         .populate(
           "branchId",
           "branchName address area city phone isOpen isActive",

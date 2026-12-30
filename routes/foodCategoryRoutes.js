@@ -22,30 +22,28 @@ const upload = require("../middleware/upload");
 // Category Routes
 router.get("/", auth, getAllCategories);
 router.get("/with-subcategories", auth, getAllCategoriesWithSubCategories);
-router.post("/create", upload.memoryUpload.fields([
+router.post("/create", auth, role("admin"), upload.memoryUpload.fields([
   { name: "image", maxCount: 1 },
   { name: "icon", maxCount: 1 },
-]), auth, createCategory);
-router.put("/reorder", auth, reorderCategories);
+]), createCategory);
+router.put("/reorder", auth, role("admin"), reorderCategories);
 
 // Sub-Category Routes
 router.get("/subcategories", auth, getAllSubCategories);
-router.post("/create/subcategories", upload.memoryUpload.fields([
+router.post("/create/subcategories", auth, role("admin"), upload.memoryUpload.fields([
   { name: "image", maxCount: 1 },
-  // { name: "icon", maxCount: 1 },
-]), auth, createSubCategory);
+]), createSubCategory);
 router.get("/:categoryId/subcategories", auth, getSubCategoriesByCategory);
 router.get("/subcategories/:subId", auth, getSubCategoryById);
-router.put("/update/subcategories/:subId", upload.memoryUpload.fields([
+router.put("/update/subcategories/:subId", auth, role("admin"), upload.memoryUpload.fields([
   { name: "image", maxCount: 1 },
-  // { name: "icon", maxCount: 1 },
-]), auth, updateSubCategory);
-router.delete("/delete/:id", auth, deleteCategory);
-router.delete("/delete/subcategories/:subId", auth, deleteSubCategory);
+]), updateSubCategory);
+router.delete("/delete/:id", auth, role("admin"), deleteCategory);
+router.delete("/delete/subcategories/:subId", auth, role("admin"), deleteSubCategory);
 
-router.put("/update/:id", upload.memoryUpload.fields([
+router.put("/update/:id", auth, role("admin"), upload.memoryUpload.fields([
   { name: "image", maxCount: 1 },
   { name: "icon", maxCount: 1 },
-]), auth, updateCategory);
+]), updateCategory);
 router.get("/:id", auth, getCategoryById);
 module.exports = router;
