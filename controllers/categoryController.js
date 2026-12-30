@@ -17,7 +17,7 @@ exports.getAllCategories = async (req, res) => {
     const query = {};
 
     if (categorySlug === "grocery") {
-      query.categorySlug = { $in: ["grocery", "pharmacy", "stationary"] };
+      query.categorySlug = { $in: ["grocery"] };
     } 
     else if (categorySlug) {
       query.categorySlug = categorySlug;
@@ -48,7 +48,7 @@ exports.AllCategoriesWithoutSubCategories = async (req, res) => {
     const query = {};
 
     if (categorySlug === "grocery") {
-      query.categorySlug = { $in: ["grocery", "pharmacy", "stationary"] };
+      query.categorySlug = { $in: ["grocery"] };
     } 
     else if (categorySlug) {
       query.categorySlug = categorySlug;
@@ -202,6 +202,7 @@ exports.getSubCategoryById = async (req, res) => {
 exports.createSubCategory = async (req, res) => {
   try {
     const { categoryId, ...subData } = req.body;
+    
     const category = await Category.findById(categoryId);
     if (!category)
       return res

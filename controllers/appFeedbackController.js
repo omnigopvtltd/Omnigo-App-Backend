@@ -121,3 +121,117 @@ exports.skipAppFeedback = async (req, res) => {
     return res.status(500).json({ success: false, message: err.message });
   }
 };
+
+
+// ========================================================
+// 1. GET APP FEEDBACKS (ADMIN)
+// ========================================================
+exports.getAppFeedbacks = async (req, res) => {
+  try {
+
+    const { page = 1, limit = 10 } = req.query;
+
+    const adminId = req.user.id || req.user._id;
+    const role = req.user.role || req.user.userRole;
+
+    // Only Admins can access this endpoint
+    if (role !== "admin") {
+      return res.status(403).json({ success: false, message: "Access denied. Admins only." });
+    }
+    
+    const admin = await User.findById(adminId);
+
+    if (!admin) {
+      return res.status(404).json({ success: false, message: "Admin not found" });
+    }
+
+    const totalFeedbacks = await AppFeedback.find()
+
+    const feedbacks = await AppFeedback.find()
+    .sort({ createdAt: -1 })
+    .limit(Number(limit))
+    .skip((Number(page) - 1) * Number(limit));
+
+    return res.status(200).json({
+      success: true,
+      count: totalFeedbacks.length,
+      page: Number(page),
+      limit: Number(limit),
+      data: feedbacks
+    });
+  } catch (err) {
+    console.error("GET APP FEEDBACKS ERROR:", err);
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+// ========================================================
+// 2. DELETE APP FEEDBACKS (ADMIN)
+// ========================================================
+exports.deleteAppFeedbacks = async (req, res) => {
+  try {
+    const adminId = req.user.id || req.user._id;
+    const role = req.user.role || req.user.userRole;
+
+    // Only Admins can access this endpoint
+    if (role !== "admin") {
+      return res.status(403).json({ success: false, message: "Access denied. Admins only." });
+    }
+
+    const admin = await User.findById(adminId);
+
+    if (!admin) {
+      return res.status(404).json({ success: false, message: "Admin not found" });
+    }
+
+    await AppFeedback.deleteMany({});
+
+    return res.status(200).json({
+      success: true,
+      message: "All app feedbacks have been deleted successfully.",
+    });
+  } catch (err) {
+    console.error("DELETE APP FEEDBACKS ERROR:", err);
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+     
+// ========================================================
+// 2. DELETE APP FEEDBACK BY ID (ADMIN)
+// ========================================================
+exports.deleteAppFeedbackById = async (req, res) => {
+  try {
+
+    const { feedbackId } = req.params;
+
+    const adminId = req.user.id || req.user._id;
+    const role = req.user.role || req.user.userRole;
+
+    // Only Admins can access this endpoint
+    if (role !== "admin") {
+      return res.status(403).json({ success: false, message: "Access denied. Admins only." });
+    }
+
+    const admin = await User.findById(adminId);
+
+    if (!admin) {
+      return res.status(404).json({ success: false, message: "Admin not found" });
+    }
+
+    const deletedFeedback = await AppFeedback.deleteMany({ _id: feedbackId });
+
+    if (!deletedFeedback) {
+      return res.status(404).json({ success: false, message: "App feedback not found" });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "App feedback deleted successfully.",
+      feedback: deletedFeedback
+    });
+  } catch (err) {
+    console.error("DELETE APP FEEDBACKS ERROR:", err);
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+    

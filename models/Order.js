@@ -202,27 +202,33 @@ const orderSchema = new mongoose.Schema(
       {
         stopNumber: { type: Number, default: 1 },
         vendorId: { type: mongoose.Schema.Types.ObjectId, ref: "Vendor" },
-        vendorName: { type: String, default: "" },
-        vendorType: {
+        businessName: { type: String, default: "" },
+        logo: { type: String, default: "" },
+        businessType: {
           type: String,
-          enum: [
-            "fast-food",
-            "restaurant",
-            "grocery",
-            "pharmacy",
-            "bakery",
-            "other",
-          ],
-          default: "fast-food",
+          default: "grocery",
         },
         address: { type: String, default: "" },
+        city: { type: String, default: "" },
+        country: { type: String, default: "" },
         location: {
           type: { type: String, enum: ["Point"], default: "Point" },
           coordinates: { type: [Number], default: [0, 0] }, // [longitude, latitude]
         },
+        distanceKm: { type: Number, default: 0 },
+        estimatedTime: { type: String, default: "" },
+        deliveryFee: { type: Number, default: 0 },
         status: {
           type: String,
-          enum: ["assigned", "arrived_at_vendor", "picked_up", "shopping"],
+          enum: [
+            "pending",
+            "assigned",
+            "preparing",
+            "ready",
+            "completed",
+            "confirmed",
+            "cancelled",
+          ],
           default: "assigned",
         },
       },
@@ -289,16 +295,43 @@ const orderSchema = new mongoose.Schema(
       default: "pending",
     },
 
-    subtotal: Number,
+    subtotal: {
+      type: Number,
+    },
 
     deliveryFee: {
       type: Number,
-      default: 0,
+      default: 100,
     },
 
-    tax: {
+    distanceKm: {
       type: Number,
-      default: 0,
+    },
+
+    estimatedTime: {
+      type: String,
+    },
+
+    taxAmountOfUser: {
+      type: Number
+    },
+
+    taxAmountOfRider: {
+      type: Number
+    },
+
+    salesAndServiceTaxForUser: {
+      type: Number,
+      default: 5,
+    },
+
+    salesAndServiceTaxForRider: {
+      type: Number,
+      default: 25,
+    },
+
+    riderAmount: {
+      type: Number,
     },
 
     promoDiscount: {
@@ -307,6 +340,16 @@ const orderSchema = new mongoose.Schema(
     },
 
     totalAmount: Number,
+
+    currency: {
+      type: String,
+      default: "PKR",
+    },
+
+    isSurgeApplied: { type: Boolean, default: false },
+    surgeReason: { type: String, default: "" },
+surgePercentage: {type: Number, default: 0},
+surgeAmount: {type: Number, default: 0},
 
     // Live Navigation & Route Geometry (For OSRM / Mapbox Flutter Polylines)
     routingMetrics: {
@@ -338,24 +381,11 @@ const orderSchema = new mongoose.Schema(
       default: "",
     },
 
-    salesAndServiceTaxForUser: {
-      type: Number,
-      default: 10,
-    },
-
-    salesAndServiceTaxForRider: {
-      type: Number,
-      default: 20,
-    },
 
     // Float & Session Tracking
     riderFloatAmount: {
       type: Number,
       default: 0,
-    },
-    riderFloatSettled: {
-      type: Boolean,
-      default: false,
     },
     riderFloatSettled: {
       type: Boolean,

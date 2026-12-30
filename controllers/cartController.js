@@ -8,204 +8,12 @@ const Campaign = require("../models/Campaign");
 const mongoose = require("mongoose");
 
 
-// ================= ADD TO CART =================
-// exports.addToCart = async (req, res) => {
-//   try {
-//     const io = req.app.get("io");
-//     const { items } = req.body;
-
-// console.log("ADD TO CART REQUEST BODY:", req.body);
-
-//     // 1. Array validation check
-//     if (!Array.isArray(items) || items.length === 0) {
-//       return res.status(400).json({
-//         success: false,
-//         msg: "Please select at least one item",
-//       });
-//     }
-
-//     // 2. Fetch or create user cart
-//     let cart = await Cart.findOne({ userId: req.user.id });
-//     if (!cart) {
-//       cart = new Cart({
-//         userId: req.user.id,
-//         items: [],
-//       });
-//     }
-
-//     console.log("CART BEFORE ADDITION:", cart);
-
-//     // 3. Process each item in the array
-//     for (const newItem of items) {
-      
-//       const itemId = newItem.productId || newItem.itemId || newItem.id;
-//       if (!itemId) continue;
-
-//       const qty = Number(newItem.quantity) || 1;
-
-//       const incomingAddOns = Array.isArray(newItem.addOns)
-//         ? newItem.addOns
-//         : [];
-//       const addOnsPrice = incomingAddOns.reduce(
-//         (sum, addOn) => sum + (Number(addOn.price) || 0),
-//         0,
-//       );
-
-//       const incomingVariations = Array.isArray(newItem.variations)
-//         ? newItem.variations
-//         : [];
-//       const variationsPrice = incomingVariations.reduce(
-//         (sum, variations) => sum + (Number(variations.price) || 0),
-//         0,
-//       );
-
-//       // ----------------------------------------------------
-//       // AUTO-MATCH ID WITH PRODUCT, DEAL, OR CAMPAIGN
-//       // ----------------------------------------------------
-//       const [product, deal, campaign] = await Promise.all([
-//         Product.findById(itemId).lean(),
-//         Deal.findById(itemId).lean(),
-//         Campaign.findById(itemId).lean(),
-//       ]);
-
-//       const matchedEntity = product || deal || campaign;
-
-//       if (!matchedEntity) continue; // If ID doesn't match anything, skip
-
-//       // Determine entity type
-//       let entityType = "product";
-//       if (deal) entityType = "deal";
-//       else if (campaign) entityType = "campaign";
-
-//       // Check if item already exists in user's cart
-//       const existingIndex = cart.items.findIndex((item) => {
-//         if (entityType === "product" && item.productId) {
-//           return item.productId.toString() === itemId.toString();
-//         }
-//         if (entityType === "deal" && item.productId) {
-//           return item.productId.toString() === itemId.toString();
-//         }
-//         if (entityType === "campaign" && item.productId) {
-//           return item.productId.toString() === itemId.toString();
-//         }
-//         return false;
-//       });
-
-//       // // Price determination
-//       // const itemPrice = Number(
-//       //   item.discountPrice ||
-//       //     matchedEntity.price ||
-//       //     newItem.price ||
-//       //     0,
-//       // );
-
-//       // if (existingIndex > -1) {
-//       //   // Update quantity & total if already in cart
-//       //   cart.items[existingIndex].quantity += qty;
-//       //   cart.items[existingIndex].total =
-//       //     cart.items[existingIndex].addOns.reduce(
-//       //       (sum, addOn) => sum + (addOn.price || 0),
-//       //       0,
-//       //     ) +
-//       //     cart.items[existingIndex].quantity * cart.items[existingIndex].price;
-//       // }
-//       if (existingIndex > -1) {
-//         console.log("Item already exists in cart. Updating quantity and total.", existingIndex);
-//         const existingItem = cart.items[existingIndex];
-//         console.log("Item already exists in cart. Updating quantity and total.", existingItem);
-
-//   if (incomingAddOns.length > 0) existingItem.addOns = incomingAddOns;
-//   if (newItem.variations) existingItem.variations = newItem.variations;
-
-//   existingItem.quantity += qty;
-
-//   const currentAddOnsPrice = existingItem.addOns.reduce(
-//     (sum, addOn) => sum + (Number(addOn.price) || 0),
-//     0
-//   );
-//   const currentVariationsPrice = existingItem.variations.reduce(
-//     (sum, variations) => sum + (Number(variations.price) || 0),
-//     0
-//   );
-
-//   // Exact Total Calculation: (Price + AddOns) * Total Quantity
-//   existingItem.total = (existingItem.price) * existingItem.quantity;
-// } 
-//       else {
-//         // Construct new cart item object
-//         const cartItem = {
-//           orderFrom: newItem.orderFrom || "fast-food",
-//           name:
-//             matchedEntity.name ||
-//             matchedEntity.title ||
-//             matchedEntity.dealName ||
-//             matchedEntity.campaignName ||
-//             newItem.name ||
-//             "Item",
-//           image:
-//             matchedEntity.image ||
-//             (matchedEntity.images && matchedEntity.images[0]) ||
-//             matchedEntity.campaignBanner ||
-//             matchedEntity.dealBanner ||
-//             newItem.image ||
-//             "",
-//           category: matchedEntity.category || newItem.category || entityType,
-//           weight: matchedEntity.weight || newItem.weight || "",
-//           price: newItem.price || matchedEntity.discountPrice,
-//           quantity: qty,
-//           variations: newItem.variations || matchedEntity.variations || [],
-//           addOns: newItem.addOns || matchedEntity.addOns || [],
-//           serving: newItem.serving || matchedEntity.serving || "full",
-//           isVeg: newItem.isVeg ?? matchedEntity.isVeg ?? false,
-//           total:
-//             (newItem.price) *
-//             qty,
-//         };
-
-//         // Attach specific ID based on match
-//         if (entityType === "deal") {
-//           cartItem.productId = matchedEntity._id;
-//         } else if (entityType === "campaign") {
-//           cartItem.productId = matchedEntity._id;
-//         } else {
-//           cartItem.productId = matchedEntity._id;
-//         }
-
-//         cart.items.push(cartItem);
-//       }
-//     }
-
-
-
-//     await cart.save();
-
-//     // 4. Emit socket event
-//     if (io) {
-//       io.to(`user:${req.user.id}`).emit("cart_updated", cart);
-//     }
-// console.log("CART AFTER ADDITION:", cart);
-//     return res.status(200).json({
-//       success: true,
-//       msg: "Added to cart successfully",
-//       items: cart.length,
-//       cart,
-//     });
-//   } catch (err) {
-//     console.error("ADD TO CART ERROR:", err);
-//     return res.status(500).json({
-//       success: false,
-//       msg: "Server Error",
-//       error: err.message,
-//     });
-//   }
-// };
-
 exports.addToCart = async (req, res) => {
   try {
     const io = req.app.get("io");
     const { items } = req.body;
 
-    console.log("ADD TO CART REQUEST BODY:", JSON.stringify(req.body, null, 2));
+    // console.log("ADD TO CART REQUEST BODY:", JSON.stringify(req.body, null, 2));
 
     // 1. Array Validation
     if (!Array.isArray(items) || items.length === 0) {
@@ -226,6 +34,7 @@ exports.addToCart = async (req, res) => {
 
     // 3. Process Each Incoming Item
     for (const newItem of items) {
+      // console.log("New Item", newItem);
       const itemId = newItem.productId || newItem.itemId || newItem.id;
       if (!itemId || !mongoose.Types.ObjectId.isValid(itemId)) continue;
 
@@ -259,17 +68,15 @@ exports.addToCart = async (req, res) => {
       const offer = matchedEntity.offerDetails || {};
       const unitPrice = Number(
         newItem.price ??
-        matchedEntity.discountPrice ??
-        offer.dealPrice ??
-        matchedEntity.price ??
-        offer.originalPrice ??
-        0
+          matchedEntity.discountPrice ??
+          offer.dealPrice ??
+          matchedEntity.price ??
+          offer.originalPrice ??
+          0,
       );
 
       const originalUnitPrice = Number(
-        matchedEntity.price ??
-        offer.originalPrice ??
-        unitPrice
+        matchedEntity.price ?? offer.originalPrice ?? unitPrice,
       );
 
       // Safe Extraction of Name & Image
@@ -284,70 +91,163 @@ exports.addToCart = async (req, res) => {
       const itemImage =
         newItem.image ||
         matchedEntity.image ||
-        (Array.isArray(matchedEntity.images) ? matchedEntity.images[0] : null) ||
+        (Array.isArray(matchedEntity.images)
+          ? matchedEntity.images[0]
+          : null) ||
         matchedEntity.dealBanner ||
         matchedEntity.campaignBanner ||
         "";
 
-      const vendorId = matchedEntity.vendorId?._id || matchedEntity.vendorId || null;
+      const vendorId =
+        matchedEntity.vendorId?._id || matchedEntity.vendorId || null;
 
       // Variations & Add-Ons Arrays
-      const incomingAddOns = Array.isArray(newItem.addOns) ? newItem.addOns : [];
-      const incomingVariations = Array.isArray(newItem.variations) ? newItem.variations : [];
+      const incomingAddOns = Array.isArray(newItem.addOns)
+        ? newItem.addOns
+        : [];
+      const incomingVariations = Array.isArray(newItem.variations)
+        ? newItem.variations
+        : [];
+
+      // Serving
+      const incomingServing = newItem.serving;
+      // console.log(incomingAddOns, incomingVariations, incomingServing);
 
       // Calculate Variations Sum & Add-Ons Sum
       const addOnsUnitSum = incomingAddOns.reduce(
         (sum, a) => sum + (Number(a.price) || 0),
-        0
+        0,
       );
 
       const variationsUnitSum = incomingVariations.reduce((sum, v) => {
         if (v.options && Array.isArray(v.options)) {
-          return sum + v.options.reduce((oSum, o) => oSum + (Number(o.price) || 0), 0);
+          return (
+            sum +
+            v.options.reduce((oSum, o) => oSum + (Number(o.price) || 0), 0)
+          );
         }
         return sum + (Number(v.price) || 0);
       }, 0);
 
       // Single Unit Base Price = Item Base + Variation Extra Cost
-      const singleItemPriceWithVariations = variationsUnitSum === 0 ? unitPrice : variationsUnitSum;
+      const singleItemPriceWithVariations =
+        variationsUnitSum === 0 ? unitPrice : variationsUnitSum;
 
       // Check if exact same item exists in user cart
-      const existingIndex = cart.items.findIndex((item) => {
-        return (
-          item.productId &&
-          item.productId.toString() === itemId.toString() &&
-          item.itemType === entityType
+      // const existingIndex = cart.items.findIndex((item) => {
+      //   return (
+      //     item.productId &&
+      //     item.productId.toString() === itemId.toString() &&
+      //     item.itemType === entityType
+
+      //   );
+      // });
+
+      // Helper function to compare addOns arrays (order independent deep comparison)
+      const areAddOnsEqual = (addOns1 = [], addOns2 = []) => {
+        if (addOns1.length !== addOns2.length) return false;
+
+        // Sort and compare each addon ID and quantity
+        const sorted1 = [...addOns1].sort((a, b) =>
+          a.addOnId.toString().localeCompare(b.addOnId.toString()),
         );
+        const sorted2 = [...addOns2].sort((a, b) =>
+          a.addOnId.toString().localeCompare(b.addOnId.toString()),
+        );
+
+        for (let i = 0; i < sorted1.length; i++) {
+          if (
+            sorted1[i].addOnId.toString() !== sorted2[i].addOnId.toString() ||
+            sorted1[i].quantity !== sorted2[i].quantity
+          ) {
+            return false;
+          }
+        }
+        return true;
+      };
+
+      // ==========================================
+      // Updated existingIndex search in Cart Controller
+      // ==========================================
+      const existingIndex = cart.items.findIndex((item) => {
+        // 1. Check Product ID & Type
+        const isProductSame =
+          item.productId.toString() === itemId.toString() &&
+          item.itemType === entityType;
+        if (!isProductSame) return false;
+        // console.log(req.body, incomingServing);
+        // 2. Check Serving (e.g., "full")
+        const isServingSame = items?.serving ? item.serving === incomingServing : item.serving;
+        if (!isServingSame) return false;
+
+        // 3. Check Variation Name (e.g., "Small")
+        // Hum dekh rahe hain ke pehle wale item ka variation name aur naye wale ka naam same hai ya nahi
+        const oldVarName =
+          item.variations && item.variations[0]
+            ? item.variations[0].options[0].name
+            : "";
+        const newVarName =
+          items?.variations && items?.variations[0]
+            ? incomingVariations[0].options[0].name
+            : "";
+        if (oldVarName !== newVarName) return false;
+
+        // 4. Check Add-on Name (e.g., "Extra Cheese")
+        const oldAddOnName =
+          item.addOns && item.addOns[0] ? item.addOns[0].name : "";
+        const newAddOnName =
+         items?.addOns && items.addOns[0] 
+            ? incomingAddOns[0].name 
+            : "";
+        if (oldAddOnName !== newAddOnName) return false;
+
+        // Agar sab kuch match ho gaya, toh matlab item same hai!
+        return true;
       });
 
+      // Ab agar item mil gaya (index -1 nahi hai), toh quantity barha dein
       if (existingIndex > -1) {
-        // UPDATE EXISTING CART ITEM
-        const existingItem = cart.items[existingIndex];
-
-        if (incomingAddOns.length > 0) existingItem.addOns = incomingAddOns;
-        if (incomingVariations.length > 0) existingItem.variations = incomingVariations;
-
-        existingItem.quantity += qty;
-
-        const currentAddOnsSum = existingItem.addOns.reduce(
-          (sum, a) => sum + (Number(a.price) || 0),
-          0
+        cart.items[existingIndex].quantity += Number(
+          qty || req.body.items.quantity || 1,
         );
+        cart.items[existingIndex].total =
+          cart.items[existingIndex].quantity * cart.items[existingIndex].price;
+        // }
 
-        const currentVarSum = existingItem.variations.reduce((sum, v) => {
-          if (v.options && Array.isArray(v.options)) {
-            return sum + v.options.reduce((oSum, o) => oSum + (Number(o.price) || 0), 0);
-          }
-          return sum + (Number(v.price) || 0);
-        }, 0);
+        // if (existingIndex > -1) {
+        //   // UPDATE EXISTING CART ITEM
+        //   const existingItem = cart.items[existingIndex];
 
-        // Final Line Total = (Item Unit Price + Variations + AddOns) * Total Quantity
-        existingItem.total =
-          (Number(currentVarSum || existingItem.price || unitPrice) + currentAddOnsSum) *
-          existingItem.quantity;
+        //   if (incomingAddOns.length > 0) existingItem.addOns = incomingAddOns;
+        //   if (incomingVariations.length > 0)
+        //     existingItem.variations = incomingVariations;
+
+        //   existingItem.quantity += qty;
+
+        //   const currentAddOnsSum = existingItem.addOns.reduce(
+        //     (sum, a) => sum + (Number(a.price) || 0),
+        //     0,
+        //   );
+
+        //   const currentVarSum = existingItem.variations.reduce((sum, v) => {
+        //     if (v.options && Array.isArray(v.options)) {
+        //       return (
+        //         sum +
+        //         v.options.reduce((oSum, o) => oSum + (Number(o.price) || 0), 0)
+        //       );
+        //     }
+        //     return sum + (Number(v.price) || 0);
+        //   }, 0);
+
+        //   // Final Line Total = (Item Unit Price + Variations + AddOns) * Total Quantity
+        //   existingItem.total =
+        //     (Number(currentVarSum || existingItem.price || unitPrice) +
+        //       currentAddOnsSum) *
+        //     existingItem.quantity;
       } else {
         // PUSH NEW CART ITEM
-        const lineItemTotal = (singleItemPriceWithVariations + addOnsUnitSum) * qty;
+        const lineItemTotal =
+          (unitPrice) * qty;
 
         const cartItem = {
           orderFrom: newItem.orderFrom || matchedEntity.category || "fast-food",
@@ -366,6 +266,7 @@ exports.addToCart = async (req, res) => {
           addOns: incomingAddOns,
           serving: newItem.serving || "full",
           isVeg: newItem.isVeg ?? matchedEntity.isVeg ?? false,
+          isAvailable: newItem.isAvailable ?? matchedEntity.isAvailable ?? false,
           total: lineItemTotal,
         };
 
@@ -395,7 +296,6 @@ exports.addToCart = async (req, res) => {
     });
   }
 };
-
 // ================= GET CART =================
 exports.getCart = async (req, res) => {
   try {
@@ -409,8 +309,11 @@ exports.getCart = async (req, res) => {
     }
 
     // Calculate overall Cart Grand Total dynamically for frontend ease
-    const grandTotal = cart.items.reduce((sum, item) => sum + (Number(item.total) || 0), 0);
-const updatedCart = { ...cart, grandTotal };
+    const grandTotal = cart.items.reduce(
+      (sum, item) => sum + (Number(item.total) || 0),
+      0,
+    );
+    const updatedCart = { ...cart, grandTotal };
     return res.status(200).json({
       success: true,
       cart: {
@@ -453,7 +356,8 @@ exports.updateCart = async (req, res) => {
     }
 
     const item = cart.items.find(
-      (item) => item.productId && item.productId.toString() === productId.toString()
+      (item) =>
+        item.productId && item.productId.toString() === productId.toString(),
     );
 
     if (!item) {
@@ -468,7 +372,7 @@ exports.updateCart = async (req, res) => {
     if (newQty <= 0) {
       // Quantity 0 ya us se kam hone par item remove kar dein
       cart.items = cart.items.filter(
-        (i) => i.productId && i.productId.toString() !== productId.toString()
+        (i) => i.productId && i.productId.toString() !== productId.toString(),
       );
     } else {
       // 1. Quantity update karein
@@ -477,16 +381,19 @@ exports.updateCart = async (req, res) => {
       // 2. Safe AddOns & Variations price calculation
       const addOnsPrice = (item.addOns || []).reduce(
         (sum, addOn) => sum + (Number(addOn.price) || 0),
-        0
+        0,
       );
 
       const variationsPrice = (item.variations || []).reduce(
         (sum, variation) => sum + (Number(variation.price) || 0),
-        0
+        0,
       );
 
       // 3. Recalculate Item Total: (Base Price + AddOns + Variations) * Quantity
-      item.total = (Number(item.price || 0) + addOnsPrice + variationsPrice) * newQty;
+      // item.total =
+      //   (Number(item.price || 0) + addOnsPrice + variationsPrice) * newQty;
+      item.total =
+        (Number(item.price || 0)) * newQty;
     }
 
     await cart.save();
@@ -664,6 +571,7 @@ exports.bulkAddToCart = async (req, res) => {
           serving: product.serving,
           isVeg: product.isVeg,
           description: product.description,
+          isAvailable: product.isAvailable,
         });
       }
     }

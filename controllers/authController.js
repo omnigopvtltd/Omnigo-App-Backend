@@ -15,8 +15,18 @@ const Order = require("../models/Order");
 const Product = require("../models/Product");
 const Cart = require("../models/Cart");
 const admin = require("../config/firebase");
+const app = require("../config/firebase");
+const { getAuth } = require("firebase-admin/auth");
 const { sendNotification } = require("../utils/sendNotification");
 const RiderSessionParticipation = require("../models/RiderSessionParticipation");
+const AccountDeleteRequest = require("../models/AccountDeleteRequest");
+
+// ======================================================
+// FIREBASE TOKEN
+// ======================================================
+exports.createFirebaseToken = (userId, role) => {
+  return getAuth(app).createCustomToken(userId, { role });
+};
 
 // ======================================================
 // GOOGLE CLIENT
@@ -37,22 +47,23 @@ const transporter = nodemailer.createTransport({
 // ======================================================
 // GENERATE TOKEN
 // ======================================================
-const generateToken = (user) => {
+exports.generateToken = (user) => {
   return jwt.sign({ id: user._id, role: user.role }, process.env.JWT_SECRET, {
-    expiresIn: "7d",
+    expiresIn: "30d",
   });
 };
 
 // ======================================================
 // SEND RESPONSE
 // ======================================================
-const sendResponse = (res, message, user) => {
-  const token = generateToken(user);
+const sendResponse = (res, message, user, firebaseToken) => {
+  const token = exports.generateToken(user);
 
   return res.status(200).json({
     success: true,
     message,
     token,
+    firebaseToken,
     user: {
       id: user._id,
       name: user.name,
@@ -62,6 +73,7 @@ const sendResponse = (res, message, user) => {
       isPhoneVerified: user.isPhoneVerified || false,
       isEmailVerified: user.isEmailVerified || false,
       lastLogin: user.lastLogin || null,
+      hasAddress: user.hasAddress || false,
 
       location: {
         id: user.location?._id || null,
@@ -142,8 +154,10 @@ const generateOtp = () => {
 //     });
 //   }
 // };
-//---------------------------- Save token ----------------------------------------
 
+// ======================================================
+// SAVE TOKEN
+// ======================================================
 exports.saveToken = async (req, res) => {
   const { fcmToken } = req.body;
 
@@ -155,6 +169,9 @@ exports.saveToken = async (req, res) => {
   });
 };
 
+// ======================================================
+// SEND OTP
+// ======================================================
 exports.sendOTP = async (req, res) => {
   try {
     const { userId, type, value, purpose } = req.body;
@@ -540,22 +557,22 @@ exports.signup = async (req, res) => {
     const normalizedPhone = String(phone).trim();
 
     // 🔒 RESTRICT ADMIN CREATION: Allow only ONE admin in the database
-    if (role === "admin") {
-      const existingAdmin = await User.findOne({ role: "admin" });
-      if (existingAdmin) {
-        return res.status(403).json({
-          success: false,
-          message: "Admin account already exists. Please login instead.",
-        });
-      }
+    // if (role === "admin") {
+    //   const existingAdmin = await User.findOne({ role: "admin" });
+    //   if (existingAdmin) {
+    //     return res.status(403).json({
+    //       success: false,
+    //       message: "Admin account already exists. Please login instead.",
+    //     });
+    //   }
 
-      if (!email) {
-        return res.status(400).json({
-          success: false,
-          message: "Email is required for admin signup.",
-        });
-      }
-    }
+    //   if (!email) {
+    //     return res.status(400).json({
+    //       success: false,
+    //       message: "Email is required for admin signup.",
+    //     });
+    //   }
+    // }
 
     // Check existing user by phone or email
     const existingUser = await User.findOne({
@@ -582,7 +599,7 @@ exports.signup = async (req, res) => {
     const userData = {
       phone: normalizedPhone,
       password: hash,
-      role,
+      role: role === "user" ? "user" : "rider",
       name: name || `${role}_${normalizedPhone.slice(-4)}`,
       email: email
         ? email.toLowerCase().trim()
@@ -603,24 +620,42 @@ exports.signup = async (req, res) => {
       };
     }
 
+    // Create User
     const user = await User.create(userData);
 
     const userResponse = user.toObject();
     delete userResponse.password;
 
     // Send  Notification
-    // await sendNotification({
-    //   userId: user?._id,
-    //   role: "user",
-    //   type: "signup",
-    // });
+    await sendNotification({
+      userId: user?._id,
+      role: "user",
+      type: "signup",
+    });
 
-    return sendResponse(res, "Signup successful", userResponse);
+    // Generate Firebase Token for Chat
+    let firebaseToken = null;
+    try {
+      firebaseToken = await exports.createFirebaseToken(
+        user._id.toString(),
+        user?.role,
+      );
+
+      await User.findOneAndUpdate(
+    { _id: user._id }, 
+    { firebaseToken },
+    { new: true } 
+  );
+    } catch (e) {
+      console.error("Firebase custom token error:", e);
+    }
+
+    // Send Response
+    return sendResponse(res, "Signup successful", userResponse, firebaseToken);
   } catch (err) {
-    console.error("SIGNUP ERROR:", err);
     return res.status(500).json({
       success: false,
-      message: err.message,
+      message: `SIGNUP ERROR ${err.message}`,
     });
   }
 };
@@ -631,7 +666,6 @@ exports.signup = async (req, res) => {
 exports.login = async (req, res) => {
   try {
     const { phone, email, password } = req.body;
-
     let user = null;
 
     // 1. ADMIN LOGIN FLOW (Email + Password)
@@ -684,20 +718,36 @@ exports.login = async (req, res) => {
     const userResponse = user.toObject();
     delete userResponse.password;
 
-    console.log(user);
-    // Send Notification
-    // await sendNotification({
-    //   userId: user?._id,
-    //   role: "user",
-    //   type: "login",
-    // });
+    // Generate Firebase Token for Chat
+    let firebaseToken = null;
+    try {
+      firebaseToken = await exports.createFirebaseToken(
+        user._id.toString(),
+        user?.role,
+      );
 
-    return sendResponse(res, "Login successful", userResponse);
+      await User.findOneAndUpdate(
+        { _id: user._id }, 
+        { firebaseToken },
+        { new: true }, 
+      );
+    } catch (e) {
+      console.error("Firebase custom token error:", e);
+    }
+
+    // Send Notification
+    await sendNotification({
+      userId: user?._id,
+      role: "user",
+      type: "login",
+    });
+
+    // Send Response
+    return sendResponse(res, "Login successful", userResponse, firebaseToken);
   } catch (err) {
-    console.error("LOGIN ERROR:", err);
     return res.status(500).json({
       success: false,
-      message: err.message,
+      message: `LOGIN ERROR ${err.message}`,
     });
   }
 };
@@ -709,6 +759,7 @@ exports.googleLogin = async (req, res) => {
   try {
     const { idToken } = req.body;
 
+    // 1. Verify Google ID Token
     const ticket = await googleClient.verifyIdToken({
       idToken,
       audience: process.env.GOOGLE_CLIENT_ID,
@@ -716,8 +767,10 @@ exports.googleLogin = async (req, res) => {
 
     const { name, email, sub } = ticket.getPayload();
 
+    // 2. Check if user exists, else create new user
     let user = await User.findOne({ email });
 
+    // 3. If user doesn't exist, create a new user
     if (!user) {
       user = await User.create({
         name,
@@ -728,17 +781,18 @@ exports.googleLogin = async (req, res) => {
     }
 
     //  Send Notification
-    // await sendNotification({
-    //   userId: user?._id,
-    //   role: "user",
-    //   type: "login",
-    // });
+    await sendNotification({
+      userId: user?._id,
+      role: "user",
+      type: "login",
+    });
 
+    // Send Response
     return sendResponse(res, "Google login success", user);
   } catch (err) {
     return res.status(401).json({
       success: false,
-      message: "Invalid Google Token",
+      message: `GOOGLE LOGIN ERROR ${err.message}`,
     });
   }
 };
@@ -750,14 +804,17 @@ exports.facebookLogin = async (req, res) => {
   try {
     const { accessToken } = req.body;
 
+    // 1. Verify Facebook Access Token and get user profile
     const response = await axios.get(
       `https://graph.facebook.com/me?fields=id,name,email&access_token=${accessToken}`,
     );
 
     const { id, name, email } = response.data;
 
+    // 2. Check if user exists, else create new user
     let user = await User.findOne({ email });
 
+    // 3. If user doesn't exist, create a new user
     if (!user) {
       user = await User.create({
         name,
@@ -768,24 +825,22 @@ exports.facebookLogin = async (req, res) => {
     }
 
     // Send Notification
-    // await sendNotification({
-    //   userId: user?._id,
-    //   role: "user",
-    //   type: "login",
-    // });
+    await sendNotification({
+      userId: user?._id,
+      role: "user",
+      type: "login",
+    });
 
+    // Send Response
     return sendResponse(res, "Facebook login success", user);
   } catch (err) {
     return res.status(401).json({
       success: false,
-      message: "Invalid Facebook Token",
+      message: `FACEBOOK LOGIN ERROR ${err.message}`,
     });
   }
 };
 
-// ======================================================
-// FIREBASE SOCIAL LOGIN (GOOGLE / FACEBOOK)
-// ======================================================
 exports.socialLogin = async (req, res) => {
   try {
     const {
@@ -796,6 +851,7 @@ exports.socialLogin = async (req, res) => {
       phone,
     } = req.body;
 
+
     if (!idToken) {
       return res.status(400).json({
         success: false,
@@ -803,39 +859,69 @@ exports.socialLogin = async (req, res) => {
       });
     }
 
-    // 1. Google ID Token Verification (No Firebase Admin dependencies needed)
-    // const ticket = await googleClient.verifyIdToken({
-    //   idToken: idToken,
-    // });
     let sub, facebookId, email, name, picture;
 
     if (provider === "facebook") {
-      // 1) Token valid ho aur hamari hi app ka ho
-      const debug = await axios.get("https://graph.facebook.com/debug_token", {
-        params: {
-          input_token: idToken,
-          access_token: `${process.env.FACEBOOK_APP_ID}|${process.env.FACEBOOK_APP_SECRET}`,
-        },
-      });
-      const d = debug.data?.data;
-      if (!d?.is_valid || d.app_id !== process.env.FACEBOOK_APP_ID) {
-        return res.status(401).json({
+      // 1) Verify Facebook App ID & Secret environment variables exist
+      if (!process.env.FACEBOOK_APP_SECRET || !process.env.FACEBOOK_APP_ID) {
+        console.error(
+          "CRITICAL: FACEBOOK_APP_SECRET or FACEBOOK_APP_ID missing in backend .env",
+        );
+        return res.status(500).json({
           success: false,
-          message: "Invalid Facebook token",
+          message: "Facebook login server configuration missing",
         });
       }
 
-      // 2) Profile lein
-      const { data } = await axios.get("https://graph.facebook.com/me", {
+      // 2) Token Verification via Graph API
+      let debugResponse;
+      try {
+        debugResponse = await axios.get(
+          "https://graph.facebook.com/debug_token",
+          {
+            params: {
+              input_token: idToken,
+              access_token: `${process.env.FACEBOOK_APP_ID}|${process.env.FACEBOOK_APP_SECRET}`,
+            },
+          },
+        );
+      } catch (fbAxiosErr) {
+        console.error(
+          "FB DEBUG TOKEN ERROR:",
+          fbAxiosErr.response?.data || fbAxiosErr.message,
+        );
+        return res.status(401).json({
+          success: false,
+          message: "Facebook token verification failed",
+          detail:
+            fbAxiosErr.response?.data?.error?.message || fbAxiosErr.message,
+        });
+      }
+
+      const d = debugResponse.data?.data;
+      if (
+        !d?.is_valid ||
+        String(d.app_id) !== String(process.env.FACEBOOK_APP_ID)
+      ) {
+        return res.status(401).json({
+          success: false,
+          message: "Invalid Facebook token or App ID mismatch",
+        });
+      }
+
+      // 3) Profile details
+      const profileResponse = await axios.get("https://graph.facebook.com/me", {
         params: {
           fields: "id,name,email,picture.type(large)",
           access_token: idToken,
         },
       });
 
+      const data = profileResponse.data;
       facebookId = data.id;
       name = data.name;
-      email = data.email;
+      // Fallback agar user ka Facebook email na ho
+      email = data.email || `${facebookId}@facebook.omnigo.com`;
       picture = data.picture?.data?.url;
     } else {
       const ticket = await googleClient.verifyIdToken({
@@ -845,56 +931,12 @@ exports.socialLogin = async (req, res) => {
       ({ sub, email, name, picture } = ticket.getPayload());
     }
 
-    //     if (provider === "facebook") {
-    //   // firebase-admin (admin.initializeApp pehle kar lein)
-    //   // const decoded = await admin.auth().verifyIdToken(idToken);
-    //   // sub = decoded.uid;
-    //    const response = await axios.get(
-    //       `https://graph.facebook.com/me?fields=id,name,email&access_token=${idToken}`,
-    //     );
-    //   // ({ email, name, picture } = decoded);
-    //    ({ id, name, email, picture } = response.data);
-    // } else {
-    //   const ticket = await googleClient.verifyIdToken({
-    //     idToken,
-    //     audience: process.env.GOOGLE_CLIENT_ID,
-    //   });
-    //   ({ sub, email, name, picture } = ticket.getPayload());
-    // }
-
-    // const ticket = await googleClient.verifyIdToken({
-    //   idToken: idToken,
-    //   audience: process.env.GOOGLE_CLIENT_ID, // yeh line add karein
-    // });
-
-    // const payload = ticket.getPayload();
-    // const { sub, email, name, picture } = payload;
-
-    if (!email) {
-      return res.status(400).json({
-        success: false,
-        message: "Email permission is required",
-      });
-    }
-
     const normalizedEmail = email.toLowerCase().trim();
 
-    // 2. Check if user already exists
+    // User lookup & creation logic...
     let user = await User.findOne({ email: normalizedEmail, role: role });
 
     if (!user) {
-      // Admin check
-      if (role === "admin") {
-        const existingAdmin = await User.findOne({ role: "admin" });
-        if (existingAdmin) {
-          return res.status(403).json({
-            success: false,
-            message: "Admin account already exists.",
-          });
-        }
-      }
-
-      // Create new user object
       const newUserData = {
         name: name || `${role}_user`,
         email: normalizedEmail,
@@ -903,10 +945,10 @@ exports.socialLogin = async (req, res) => {
         googleId: provider === "google" ? sub : null,
         profilePicture: picture || "",
         isEmailVerified: true,
+        hasAddress: false,
         phone: phone ? String(phone).trim() : "",
       };
 
-      // Set Rider specific defaults if role is 'rider'
       if (role === "rider") {
         newUserData.riderProfile = {
           category: riderProfile?.category || null,
@@ -922,38 +964,53 @@ exports.socialLogin = async (req, res) => {
 
       user = await User.create(newUserData);
     } else {
-      // Existing User update
-      if (!user.googleId) {
+      if (provider === "google" && !user.googleId) {
         user.googleId = sub;
-      } else if (!user.facebookId) {
+
+      } else if (provider === "facebook" && !user.facebookId) {
         user.facebookId = facebookId;
       }
+
+      // Har existing user login par addresses check karein
+      user.hasAddress = Boolean(user.addresses && user.addresses.length > 0);
       user.lastLogin = new Date();
       await user.save();
     }
 
-    // 3. Generate App JWT Token
-    const token = generateToken(user);
-
+    const token = exports.generateToken(user);
     const userResponse = user.toObject();
     delete userResponse.password;
 
-    // await sendNotification({
-    //   userId: user?._id,
-    //   type: "login",
-    // });
+    // =======================================
+    let firebaseToken = null;
+    try {
+      firebaseToken = await exports.createFirebaseToken(
+        user._id.toString(),
+        user?.role,
+      );
+
+      await User.findOneAndUpdate(
+        { _id: user._id }, 
+        { firebaseToken },
+        { new: true }, 
+      );
+    } catch (e) {
+      console.error("Firebase custom token error:", e);
+      // login fail nahi karna, sirf chat ke liye token missing hoga
+    }
 
     return res.status(200).json({
       success: true,
       message: "Social login successful",
       token,
       data: userResponse,
+      // firebaseToken,
     });
   } catch (err) {
-    console.error("SOCIAL LOGIN ERROR:", err);
-    return res.status(401).json({
+    console.error("SOCIAL LOGIN CRITICAL ERROR:", err);
+    return res.status(500).json({
       success: false,
-      message: "Invalid or expired token",
+      message: "Server internal error during social login",
       error: err.message,
     });
   }
@@ -971,6 +1028,29 @@ exports.updateFcmToken = async (req, res) => {
     });
   } catch (error) {
     return res.status(500).json({ success: false, error: error.message });
+  }
+};
+
+exports.firebaseToken = async (req, res) => {
+  // console.log(req.user)
+  try {
+    const firebaseToken = await exports.createFirebaseToken(
+      req.user.id,
+      req.user?.role,
+    );
+
+   const user = await User.findOneAndUpdate(
+    { _id: req.user.id }, 
+    { firebaseToken },
+    { new: true } 
+  );
+
+    res.json({ success: true, firebaseToken, data: user });
+  } catch (e) {
+    console.log(e);
+    res
+      .status(500)
+      .json({ success: false, message: "Failed to create firebase token" });
   }
 };
 
@@ -1027,8 +1107,8 @@ exports.logout = async (req, res) => {
 // ======================================================
 exports.enableCurrentLocation = async (req, res) => {
   try {
-    const { lat, lng, zone, area, address } = req.body;
-
+    const { lat, lng, zone, area, address, zipCode, country, city } = req.body;
+// console.log(req.body);
     const user = await User.findById(req.user.id);
 
     user.location = {
@@ -1038,6 +1118,8 @@ exports.enableCurrentLocation = async (req, res) => {
       zone,
       area,
       address,
+      zipCode,
+      country, city,
       isEnabled: true,
     };
 
@@ -1057,7 +1139,7 @@ exports.enableCurrentLocation = async (req, res) => {
 // ======================================================
 exports.selectManualLocation = async (req, res) => {
   try {
-    const { zone, area, address } = req.body;
+    const { zone, area, address, lat, lng, zipCode, country, city } = req.body;
 
     const user = await User.findById(req.user.id);
 
@@ -1067,7 +1149,10 @@ exports.selectManualLocation = async (req, res) => {
       zone,
       area,
       address,
-      coordinates: { lat: null, lng: null },
+      zipCode,
+      country,
+      city,
+      coordinates: { lat: Number(lat), lng: Number(lng) },
       isEnabled: true,
     };
 
@@ -1098,6 +1183,23 @@ exports.createAdmin = async (req, res) => {
       role: "admin",
       isEmailVerified: true,
     });
+
+    let firebaseToken = null;
+    try {
+      firebaseToken = await exports.createFirebaseToken(
+        admin._id.toString(),
+        admin?.role,
+      );
+
+      await User.findOneAndUpdate(
+    { _id: admin._id }, 
+    { firebaseToken },
+    { new: true } 
+  );
+    } catch (e) {
+      console.error("Firebase custom token error:", e);
+      // login fail nahi karna, sirf chat ke liye token missing hoga
+    }
 
     return res.json({ success: true, admin });
   } catch (err) {
@@ -1815,8 +1917,8 @@ exports.checkServiceability = async (req, res) => {
 // ==========================================
 exports.saveManualLocation = async (req, res) => {
   try {
-    const { userId, zone, area, address, zipCode, phone } = req.body;
-
+    const { userId, zone, area, lat, lang, lng, address, zipCode, phone } = req.body;
+console.log(req.body);
     const user = await User.findById(userId);
     if (!user) {
       return res
@@ -1832,6 +1934,11 @@ exports.saveManualLocation = async (req, res) => {
       });
     }
 
+     // Longitude key check (lang ya lng dono handle kiye hain)
+    const longitude = Number(lng || lang) || 0;
+    const latitude = Number(lat) || 0;
+
+
     const newAddress = {
       phone: phone || "",
       mode: "manual",
@@ -1841,11 +1948,13 @@ exports.saveManualLocation = async (req, res) => {
       area,
       zipCode: zipCode || "48800", // Fallback value taaki required check fail na ho
       country: "Pakistan",
-      coordinates: [0, 0], // Schema expects Array of Numbers [lng, lat]
+      coordinates: { lat: latitude, lng: longitude }, // Schema expects Array of Numbers [lng, lat]
       isDefault: user.addresses.length === 0, // Pehla address ho toh automatically default
       isSave: true,
       isEnabled: false,
     };
+
+    console.log(newAddress);
 
     user.addresses.push(newAddress);
     await user.save();
@@ -1897,7 +2006,7 @@ exports.saveAutoLocation = async (req, res) => {
       area,
       zipCode: zipCode || "48800", // Required field fallback
       country: "Pakistan",
-      coordinates: [longitude, latitude], // Array format: [lng, lat]
+      coordinates: { lat: latitude, lng: longitude }, // Array format: [lng, lat]
       isDefault: user.addresses.length === 0,
       isSave: true,
       isEnabled: true,
@@ -1967,7 +2076,21 @@ exports.deleteUserLocation = async (req, res) => {
 
 exports.addAddress = async (req, res) => {
   try {
-    const { phone, address, city, zipCode, country, isSave } = req.body;
+    const {
+      phone,
+      address,
+      zone,
+      area,
+      city,
+      zipCode,
+      country,
+      isSave,
+      coordinates,
+      latitude,
+      longitude,
+      lat,
+      lng,
+    } = req.body;
 
     const user = await User.findById(req.user.id);
 
@@ -1985,6 +2108,12 @@ exports.addAddress = async (req, res) => {
       zipCode,
       country,
       isSave: isSave || false,
+      coordinates: {
+        lat: latitude ? Number(latitude) : Number(lat),
+        lng: longitude ? Number(longitude) : Number(lng),
+      },
+      zone,
+      area,
     });
 
     await user.save();
@@ -2071,11 +2200,27 @@ exports.updateAddress = async (req, res) => {
       });
     }
 
+    req.body.latitude = req.body.latitude || req.body.lat || address.coordinates.lat;
+    req.body.longitude = req.body.longitude || req.body.lng || address.coordinates.lng;
+
+    let updatedCoordinates = req.body.coordinates || address.coordinates;
+    if(req.body.latitude && req.body.longitude) {
+
+     updatedCoordinates = {
+        lat: req.body.latitude,
+        lng: req.body.longitude,
+      }
+    }
+
     address.phone = req.body.phone || address.phone;
     address.address = req.body.address || address.address;
     address.city = req.body.city || address.city;
     address.zipCode = req.body.zipCode || address.zipCode;
     address.country = req.body.country || address.country;
+    address.coordinates = updatedCoordinates;
+    address.zone = req.body.zone || address.zone;
+    address.area = req.body.area || address.area;
+    address.isSave = req.body.isSave || address.isSave;
 
     await user.save();
 
@@ -2384,10 +2529,27 @@ exports.updateUserProfile = async (req, res) => {
     let profilePicture;
 
     if (req.file) {
+      const host = (
+        req.headers["x-forwarded-host"] ||
+        req.get("host") ||
+        ""
+      ).toLowerCase();
+      const protocol =
+        req.headers["x-forwarded-proto"] ||
+        (host.includes("localhost") ? "http" : "https");
+console.log(host);
+      const baseUrl = host.includes("vercel.app") || host.includes("localhost:5000")
+        ? "https://omnigo-app-backend.vercel.app"
+        : "https://api.omnigoapp.com";
+
+      profilePicture = `${baseUrl}/uploads/${req.file.filename}`;
+      console.log("1st", profilePicture);
       // Relative URL path for frontend access (e.g. /uploads/image-12345.jpg)
-      profilePicture = `https://api.omnigoapp.com/uploads/${req.file.filename}`;
+      // profilePicture = `https://api.omnigoapp.com/uploads/${req.file.filename}`;
+      // console.log("1st",profilePicture);
     } else if (req.body?.profilePicture) {
       profilePicture = req.body.profilePicture;
+      console.log("2nd", profilePicture);
     }
 
     // Validate input
@@ -2599,7 +2761,7 @@ exports.verifyRiderOTP = async (req, res) => {
     rider.lastLogin = new Date();
     await rider.save();
 
-    const token = generateToken(rider);
+    const token = exports.generateToken(rider);
 
     return res.status(200).json({
       success: true,
@@ -2678,6 +2840,7 @@ exports.completeRiderProfile = async (req, res) => {
     rider.vehiclePicture = vehiclePicture;
 
     rider.isProfileCompleted = true;
+    rider.riderProfile.verificationStatus = "pending";
 
     await rider.save();
 
@@ -2717,7 +2880,7 @@ exports.uploadVerificationSelfie = async (req, res) => {
     }
 
     rider.riderProfile.verificationSelfie = selfieUrl;
-    rider.riderProfile.verificationStatus = "pending";
+    // rider.riderProfile.verificationStatus = "pending";
 
     await rider.save();
 
@@ -2961,6 +3124,46 @@ exports.completeVendorProfile = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: err.message,
+    });
+  }
+};
+
+// ======================================================
+// ACCOUNT DELETE REQUEST
+// ======================================================
+exports.deleteAccountRequest = async (req, res) => {
+  try {
+    const { appName, name, email, request } = req.body;
+
+    // Check already deleted account
+    const deletedAccount = await AccountDeleteRequest.findOne({
+      $or: [{ appName }, { name }, { email }, { isDeleted: true }],
+    });
+
+    if (deletedAccount) {
+      return res.status(400).json({
+        success: false,
+        message: "Account Already Deleted",
+      });
+    }
+
+    const accountDeleteRequest = await AccountDeleteRequest.create({
+      appName,
+      name,
+      email,
+      request,
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: `${name} account delete request submitted successfully`,
+      data: accountDeleteRequest,
+    });
+  } catch (err) {
+    console.error("ACCOUNT DELETE ERROR:", err);
+    return res.status(500).json({
+      success: false,
+      message: "Server error during account deletion",
     });
   }
 };

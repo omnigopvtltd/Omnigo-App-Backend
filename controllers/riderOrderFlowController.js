@@ -2,6 +2,7 @@ const Order = require("../models/Order");
 const User = require("../models/User");
 const WalletTransaction = require("../models/WalletTransaction");
 const RiderSessionParticipation = require("../models/RiderSessionParticipation");
+const { sendNotification, sendNotificationToVendor } = require("../utils/sendNotification");
 
 function isFullyVerified(rider) {
   return (
@@ -39,12 +40,10 @@ exports.acceptOrderWithWallet = async (req, res) => {
       isAssigned: false,
     });
     if (!order) {
-      return res
-        .status(404)
-        .json({
-          success: false,
-          message: "Order already assigned or not found",
-        });
+      return res.status(404).json({
+        success: false,
+        message: "Order already assigned or not found",
+      });
     }
 
     const floatAmount = order.subtotal || 0;
@@ -216,12 +215,10 @@ exports.completeOrderDelivery = async (req, res) => {
     });
 
     if (!order) {
-      return res
-        .status(404)
-        .json({
-          success: false,
-          message: "Active order not found for this rider",
-        });
+      return res.status(404).json({
+        success: false,
+        message: "Active order not found for this rider",
+      });
     }
 
     const rider = await User.findById(riderId);
@@ -232,21 +229,21 @@ exports.completeOrderDelivery = async (req, res) => {
     }
 
     // 2. Wallet & Financial Calculations
-    const payout = (order.riderFloatAmount || 0) + (order.deliveryFee || 0);
-    // const newBalance = (rider.wallet?.balance || 0) + payout;
+    const payout = (order.taxAmountOfRider || 0);
+    const newBalance = (rider.wallet?.balance || 0) - payout;
 
-    // rider.wallet = { balance: newBalance };
-    // await rider.save();
+    rider.wallet = { balance: newBalance };
+    await rider.save();
 
-    // await WalletTransaction.create({
-    //   userId: rider._id,
-    //   type: "credit",
-    //   amount: payout,
-    //   reason: `Payment collected + delivery fee for ${order.orderNumber}`,
-    //   balanceAfter: newBalance,
-    //   source: "order_earning",
-    //   orderId: order._id,
-    // });
+    await WalletTransaction.create({
+      userId: rider._id,
+      type: "debit",
+      amount: payout,
+      reason: `Payment detected, tax amount of order ${order.orderNumber}`,
+      balanceAfter: newBalance,
+      source: "order_tax_deduction",
+      orderId: order._id,
+    });
 
     // 3. VENDOR STATUS UPDATE (Complete all vendor stops)
     if (order.stops && order.stops.length > 0) {
@@ -264,7 +261,7 @@ exports.completeOrderDelivery = async (req, res) => {
     // 5. Advance session progress if active session exists
     let sessionResult = null;
     if (order.sessionParticipationId) {
-      sessionResult = await advanceSessionProgress(
+      sessionResult = await increaseCompletedOrderInSession(
         order.sessionParticipationId,
         order._id,
       );
@@ -301,18 +298,35 @@ exports.completeOrderDelivery = async (req, res) => {
     // 7. Send FCM Push Notification to Customer
     const customer = await User.findById(order.userId);
     if (customer?.fcmToken) {
-      await sendNotification(
-        customer.fcmToken,
-        "Order Delivered",
-        `Your order #${order.orderNumber} has been delivered successfully.`,
-        {
-          riderId: rider._id.toString(),
-          riderName: rider.name || "",
-          riderEmail: rider.email || "",
-          riderPhone: rider.phone || "",
-        },
-      );
+    
+ // Notification Trigger
+   await sendNotification({
+  userId: order.userId,
+  orderId: order._id,
+  role: "user",
+  title: "Order Delivered!",
+  message: `Your order #${order.orderNumber} has been delivered successfully.`,
+  type: "delivered",
+  extraData: {
+    orderId: order._id,
+    orderNumber: order.orderNumber,
+    status: "delivered",
+    screenToOpen: "UserOrderDetails",
+  },
+});
+      
     }
+
+   for (const stop of order.stops) {
+  await sendNotificationToVendor({
+    vendor: stop.vendorId,
+    orderId: order._id,
+    title: "Order Delivered!",
+    message: `Order delivered successfully. Thank you for serving our customers!`,
+    type: "order_delivered",
+  });
+}
+    
 
     await User.findOneAndUpdate(
       {
@@ -328,7 +342,7 @@ exports.completeOrderDelivery = async (req, res) => {
       message:
         "Order delivered successfully — wallet credited & vendors updated",
       order,
-      walletBalance: newBalance,
+      // walletBalance: newBalance,
       session: sessionResult,
     });
   } catch (err) {
@@ -339,19 +353,121 @@ exports.completeOrderDelivery = async (req, res) => {
 
 // Shared with riderSessionController's internal logic — kept here to avoid a
 // circular require, since order delivery is what drives session progress.
+
+async function increaseCompletedOrderInSession(participationId, orderId) {
+  const participation =
+    await RiderSessionParticipation.findById(participationId);
+  if (!participation || participation.status !== "in_progress") return null;
+  if (participation.ordersCompleted < participation.requiredOrders) {
+    participation.ordersCompleted += 1;
+    participation.orderIds.push(orderId);
+  }
+
+  if (participation.ordersCompleted >= participation.requiredOrders) {
+    participation.targetReached = true;
+    participation.canExtend = true;
+    participation.isBonusEligible = true;
+    participation.bonusEligibleAmount = participation.bonusAmount;
+
+    const rider = await User.findById(participation?.riderId);
+    console.log(rider);
+    if (rider?.fcmToken) {
+      await sendNotification({
+        userId: rider._id,
+        role: "rider",
+        type: "session_target_reached",
+        title: "Required Orders Completed!",
+        message:
+          "To continue earning bonuses, please extend your session now. Any deliveries completed without extending will not count toward this session's bonus.",
+        extraData: {
+          sessionId: participation.sessionId?.toString() || "",
+          participationId: participation._id.toString(),
+          targetReached: "true",
+          canExtend: String(participation.canExtend ?? false),
+        },
+      });
+    }
+  }
+  await participation.save();
+  return participation;
+}
+
 async function advanceSessionProgress(participationId, orderId) {
   const participation =
     await RiderSessionParticipation.findById(participationId);
   if (!participation || participation.status !== "in_progress") return null;
 
-  participation.ordersCompleted += 1;
-  participation.orderIds.push(orderId);
+  // participation.ordersCompleted += 1;
+  // participation.orderIds.push(orderId);
 
   if (participation.ordersCompleted >= participation.requiredOrders) {
     participation.status = "completed";
     participation.completedAt = new Date();
 
-    const rider = await User.findById(participation.riderId);
+    const rider = await User.findById(participation?.riderId);
+    console.log(rider);
+    if (rider?.fcmToken) {
+      await sendNotification({
+        userId: rider._id,
+        role: "rider",
+        type: "session_completed",
+        title: "Session Completed!",
+        message:
+          "To continue earning bonuses, please extend your session now. Any deliveries completed without extending will not count toward this session's bonus.",
+        extraData: {
+          sessionId: participation.sessionId?.toString() || "",
+          participationId: participation._id.toString(),
+          targetReached: "true",
+          canExtend: String(participation.canExtend ?? false),
+        },
+      });
+    }
+
+    // const rider = await User.findById(participation.riderId);
+    // if (rider) {
+    //   const newBalance =
+    //     (rider.wallet?.balance || 0) + participation.bonusAmount;
+    //   rider.wallet = { balance: newBalance };
+    //   await rider.save();
+
+    //   await WalletTransaction.create({
+    //     userId: rider._id,
+    //     type: "credit",
+    //     amount: participation.bonusAmount,
+    //     reason: `Session bonus — completed ${participation.requiredOrders} orders`,
+    //     balanceAfter: newBalance,
+    //     source: "session_bonus",
+    //     sessionParticipationId: participation._id,
+    //   });
+
+    //   participation.bonusPaid = true;
+    // }
+  }
+
+  await participation.save();
+  return participation;
+}
+
+exports.paySessionBonus = async (req, res) => {
+
+  const sessionId = req.params?.sessionId;
+  
+  const participation =
+    await RiderSessionParticipation.findById({sessionId});
+  if (!participation || participation.status !== "completed") {
+    return res
+        .status(404)
+        .json({ success: false, message: "Session Participation not found" });
+  };
+
+  // participation.ordersCompleted += 1;
+  // participation.orderIds.push(orderId);
+
+  if (participation.ordersCompleted >= participation.requiredOrders) {
+
+    const rider = await User.findById(participation?.riderId);
+    console.log(rider);
+
     if (rider) {
       const newBalance =
         (rider.wallet?.balance || 0) + participation.bonusAmount;
@@ -370,10 +486,30 @@ async function advanceSessionProgress(participationId, orderId) {
 
       participation.bonusPaid = true;
     }
+
+    await participation.save();
+
+    if (rider?.fcmToken) {
+      await sendNotification({
+        userId: rider._id,
+        role: "rider",
+        type: "session_bonus_paid",
+        title: "Bonus Paid!",
+        message:
+          "To continue earning bonuses, Join new session and get extra income",
+        extraData: {
+          sessionId: participation.sessionId?.toString() || "",
+          participationId: participation._id.toString(),
+          bonusPaid: "true",
+        },
+      });
+    }
   }
 
-  await participation.save();
+  
   return participation;
 }
 
-exports._advanceSessionProgress = advanceSessionProgress; // exported for reuse/testing
+// exports._paySessionBonus = paySessionBonus;
+exports._increaseCompletedOrderInSession = increaseCompletedOrderInSession; 
+exports._advanceSessionProgress = advanceSessionProgress; 

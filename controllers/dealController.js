@@ -440,14 +440,20 @@ exports.createDeal = async (req, res) => {
     if (!dealName || !dealType || !startDate || !endDate) {
       return res.status(400).json({
         success: false,
-        message: "dealName, dealType, startDate, and endDate are required fields.",
+        message:
+          "dealName, dealType, startDate, and endDate are required fields.",
       });
     }
 
     let bannerImage = "";
     if (typeof handleImageUploads === "function") {
-      const uploadedImages = await handleImageUploads(req, "dealBanner", "deals");
-      if (uploadedImages && uploadedImages.length > 0) bannerImage = uploadedImages[0];
+      const uploadedImages = await handleImageUploads(
+        req,
+        "dealBanner",
+        "deals",
+      );
+      if (uploadedImages && uploadedImages.length > 0)
+        bannerImage = uploadedImages[0];
     } else if (typeof uploadSingleToCloudinary === "function") {
       const fileObj =
         req.file ||
@@ -479,36 +485,44 @@ exports.createDeal = async (req, res) => {
             ? item.allowedAddOns.map((a) => ({
                 name: a.name || "",
                 price: Number(a.price) || 0,
-                isMandatory: a.isMandatory !== undefined ? String(a.isMandatory) === "true" : false,
+                isMandatory:
+                  a.isMandatory !== undefined
+                    ? String(a.isMandatory) === "true"
+                    : false,
               }))
             : [],
         }))
       : [];
 
-      let sanitizedFreeItemId = null;
-  if (rawOfferDetails.freeItemId) {
-    const fItem = rawOfferDetails.freeItemId;
-    sanitizedFreeItemId = {
-      product: fItem.product || fItem.productId || (typeof fItem === "string" ? fItem : null),
-      customItemName: fItem.customItemName || "",
-      quantity: Number(fItem.quantity) || 1,
-      allowedVariations: Array.isArray(fItem.allowedVariations)
-        ? fItem.allowedVariations.map((v) => ({
-            title: v.title || "",
-            selectedOption: v.selectedOption || v.name || "",
-            price: Number(v.price) || 0,
-          }))
-        : [],
-      allowedAddOns: Array.isArray(fItem.allowedAddOns)
-        ? fItem.allowedAddOns.map((a) => ({
-            name: a.name || "",
-            price: Number(a.price) || 0,
-            isMandatory: a.isMandatory !== undefined ? String(a.isMandatory) === "true" : false,
-          }))
-        : [],
-    };
-  }
-
+    let sanitizedFreeItemId = null;
+    if (rawOfferDetails.freeItemId) {
+      const fItem = rawOfferDetails.freeItemId;
+      sanitizedFreeItemId = {
+        product:
+          fItem.product ||
+          fItem.productId ||
+          (typeof fItem === "string" ? fItem : null),
+        customItemName: fItem.customItemName || "",
+        quantity: Number(fItem.quantity) || 1,
+        allowedVariations: Array.isArray(fItem.allowedVariations)
+          ? fItem.allowedVariations.map((v) => ({
+              title: v.title || "",
+              selectedOption: v.selectedOption || v.name || "",
+              price: Number(v.price) || 0,
+            }))
+          : [],
+        allowedAddOns: Array.isArray(fItem.allowedAddOns)
+          ? fItem.allowedAddOns.map((a) => ({
+              name: a.name || "",
+              price: Number(a.price) || 0,
+              isMandatory:
+                a.isMandatory !== undefined
+                  ? String(a.isMandatory) === "true"
+                  : false,
+            }))
+          : [],
+      };
+    }
 
     const formattedOfferDetails = {
       ...rawOfferDetails,
@@ -521,6 +535,18 @@ exports.createDeal = async (req, res) => {
       getQuantity: Number(rawOfferDetails.getQuantity) || 1,
       maxDeliveryDiscount: Number(rawOfferDetails.maxDeliveryDiscount) || 0,
     };
+
+    // // Handle custom fields formatting if dealType is custom_deal
+    // // let formattedOfferDetails = { ...offerDetails };
+    // if (dealType === "custom_deal") {
+    //   // Ensure customFields is stored safely as an array of objects or map
+    //   if (rawOfferDetails.customFields && Array.isArray(rawOfferDetails.customFields)) {
+    //     formattedOfferDetails.customFields = rawOfferDetails.customFields.map(field => ({
+    //       name: field.name || field.key,
+    //       value: field.value,
+    //     }));
+    //   }
+    // }
 
     // Sanitize applicableProducts array if passed in root body
     const rawAppProducts = parseJsonField(req.body.applicableProducts, []);
@@ -540,7 +566,10 @@ exports.createDeal = async (req, res) => {
             ? item.allowedAddOns.map((a) => ({
                 name: a.name || "",
                 price: Number(a.price) || 0,
-                isMandatory: a.isMandatory !== undefined ? String(a.isMandatory) === "true" : false,
+                isMandatory:
+                  a.isMandatory !== undefined
+                    ? String(a.isMandatory) === "true"
+                    : false,
               }))
             : [],
         }))
@@ -560,14 +589,20 @@ exports.createDeal = async (req, res) => {
       applicableCategories: parseObjectIdArray(req.body.applicableCategories),
       applicableProducts: sanitizedApplicableProducts,
       eligibleCustomers:
-        typeof req.body.eligibleCustomers === "string" && !req.body.eligibleCustomers.startsWith("[")
+        typeof req.body.eligibleCustomers === "string" &&
+        !req.body.eligibleCustomers.startsWith("[")
           ? req.body.eligibleCustomers
           : parseJsonField(req.body.eligibleCustomers, "all"),
       minOrderAmount: Number(req.body.minOrderAmount) || 0,
       maxDiscountAmount: Number(req.body.maxDiscountAmount) || 0,
       usageLimit: req.body.usageLimit ? Number(req.body.usageLimit) : null,
-      perCustomerLimit: req.body.perCustomerLimit ? Number(req.body.perCustomerLimit) : null,
-      isActive: req.body.isActive !== undefined ? String(req.body.isActive) === "true" : true,
+      perCustomerLimit: req.body.perCustomerLimit
+        ? Number(req.body.perCustomerLimit)
+        : null,
+      isActive:
+        req.body.isActive !== undefined
+          ? String(req.body.isActive) === "true"
+          : true,
     };
 
     const deal = await Deal.create(dealData);
@@ -745,6 +780,7 @@ exports.getAllVendorDeals = async (req, res) => {
       isActive,
       dealType,
       branchId,
+      endDate,
       page = 1,
       limit = 20,
     } = req.query;
@@ -761,6 +797,10 @@ exports.getAllVendorDeals = async (req, res) => {
     if (isActive !== undefined) query.isActive = isActive === "true";
     if (dealType && dealType !== "all") query.dealType = dealType;
     if (branchId) query.branchId = branchId;
+
+    if (endDate) {
+      query.endDate = { $gte: now };
+    }
 
     const pageNum = Math.max(parseInt(page, 10) || 1, 1);
     const limitNum = Math.max(parseInt(limit, 10) || 20, 1);
@@ -841,13 +881,20 @@ exports.updateDeal = async (req, res) => {
   try {
     const deal = await Deal.findById(req.params.id);
     if (!deal) {
-      return res.status(404).json({ success: false, message: "Deal not found" });
+      return res
+        .status(404)
+        .json({ success: false, message: "Deal not found" });
     }
 
     let bannerImage = "";
     if (typeof handleImageUploads === "function") {
-      const uploadedImages = await handleImageUploads(req, "dealBanner", "deals");
-      if (uploadedImages && uploadedImages.length > 0) bannerImage = uploadedImages[0];
+      const uploadedImages = await handleImageUploads(
+        req,
+        "dealBanner",
+        "deals",
+      );
+      if (uploadedImages && uploadedImages.length > 0)
+        bannerImage = uploadedImages[0];
     } else if (typeof uploadSingleToCloudinary === "function") {
       const fileObj =
         req.file ||
@@ -856,7 +903,10 @@ exports.updateDeal = async (req, res) => {
 
       if (fileObj) {
         bannerImage = await uploadSingleToCloudinary(fileObj, "deals");
-      } else if (typeof req.body.dealBanner === "string" && req.body.dealBanner.trim() !== "") {
+      } else if (
+        typeof req.body.dealBanner === "string" &&
+        req.body.dealBanner.trim() !== ""
+      ) {
         bannerImage = req.body.dealBanner;
       }
     }
@@ -868,7 +918,11 @@ exports.updateDeal = async (req, res) => {
         try {
           const parsed = JSON.parse(value);
           if (typeof parsed === "string") {
-            try { return JSON.parse(parsed); } catch { return parsed; }
+            try {
+              return JSON.parse(parsed);
+            } catch {
+              return parsed;
+            }
           }
           return parsed;
         } catch {
@@ -878,16 +932,38 @@ exports.updateDeal = async (req, res) => {
       return value;
     };
 
+    // // Handle offerDetails and custom_deal custom fields formatting
+    //     if (offerDetails) {
+    //       let formattedOfferDetails = {
+    //         ...(existingDeal.offerDetails?.toObject?.() || existingDeal.offerDetails || {}),
+    //         ...offerDetails,
+    //       };
+
+    //       const targetDealType = dealType || existingDeal.dealType;
+    //       if (targetDealType === "custom_deal" && offerDetails.customFields && Array.isArray(offerDetails.customFields)) {
+    //         formattedOfferDetails.customFields = offerDetails.customFields.map((field) => ({
+    //           name: field.name || field.key,
+    //           value: field.value,
+    //         }));
+    //       }
+    //       updateData.offerDetails = formattedOfferDetails;
+    //     }
+
     // 1. Update offerDetails & itemsIncluded
     if (req.body.offerDetails !== undefined) {
-      const incomingOfferDetails = safeJsonParse(req.body.offerDetails, deal.offerDetails || {});
+      const incomingOfferDetails = safeJsonParse(
+        req.body.offerDetails,
+        deal.offerDetails || {},
+      );
       const updatedOfferDetails = {
         ...(deal.offerDetails ? deal.offerDetails.toObject() : {}),
         ...incomingOfferDetails,
       };
 
       if (incomingOfferDetails.itemsIncluded !== undefined) {
-        const rawItems = Array.isArray(incomingOfferDetails.itemsIncluded) ? incomingOfferDetails.itemsIncluded : [];
+        const rawItems = Array.isArray(incomingOfferDetails.itemsIncluded)
+          ? incomingOfferDetails.itemsIncluded
+          : [];
         updatedOfferDetails.itemsIncluded = rawItems.map((item) => ({
           product: item.product || item.productId || null,
           customItemName: item.customItemName || "",
@@ -903,13 +979,16 @@ exports.updateDeal = async (req, res) => {
             ? item.allowedAddOns.map((a) => ({
                 name: a.name || "",
                 price: Number(a.price) || 0,
-                isMandatory: a.isMandatory !== undefined ? String(a.isMandatory) === "true" : false,
+                isMandatory:
+                  a.isMandatory !== undefined
+                    ? String(a.isMandatory) === "true"
+                    : false,
               }))
             : [],
         }));
       }
 
-      // Sanitize freeItemId 
+      // Sanitize freeItemId
       if (incomingOfferDetails.freeItemId !== undefined) {
         const fItem = incomingOfferDetails.freeItemId;
         if (fItem && typeof fItem === "object") {
@@ -928,7 +1007,10 @@ exports.updateDeal = async (req, res) => {
               ? fItem.allowedAddOns.map((a) => ({
                   name: a.name || "",
                   price: Number(a.price) || 0,
-                  isMandatory: a.isMandatory !== undefined ? String(a.isMandatory) === "true" : false,
+                  isMandatory:
+                    a.isMandatory !== undefined
+                      ? String(a.isMandatory) === "true"
+                      : false,
                 }))
               : [],
           };
@@ -938,11 +1020,14 @@ exports.updateDeal = async (req, res) => {
       }
 
       if (incomingOfferDetails.discountValue !== undefined)
-        updatedOfferDetails.discountValue = Number(incomingOfferDetails.discountValue) || 0;
+        updatedOfferDetails.discountValue =
+          Number(incomingOfferDetails.discountValue) || 0;
       if (incomingOfferDetails.originalPrice !== undefined)
-        updatedOfferDetails.originalPrice = Number(incomingOfferDetails.originalPrice) || 0;
+        updatedOfferDetails.originalPrice =
+          Number(incomingOfferDetails.originalPrice) || 0;
       if (incomingOfferDetails.dealPrice !== undefined)
-        updatedOfferDetails.dealPrice = Number(incomingOfferDetails.dealPrice) || 0;
+        updatedOfferDetails.dealPrice =
+          Number(incomingOfferDetails.dealPrice) || 0;
 
       deal.offerDetails = updatedOfferDetails;
       deal.markModified("offerDetails");
@@ -967,7 +1052,10 @@ exports.updateDeal = async (req, res) => {
               ? item.allowedAddOns.map((a) => ({
                   name: a.name || "",
                   price: Number(a.price) || 0,
-                  isMandatory: a.isMandatory !== undefined ? String(a.isMandatory) === "true" : false,
+                  isMandatory:
+                    a.isMandatory !== undefined
+                      ? String(a.isMandatory) === "true"
+                      : false,
                 }))
               : [],
           }))
@@ -983,7 +1071,8 @@ exports.updateDeal = async (req, res) => {
 
     if (req.body.eligibleCustomers !== undefined) {
       const parsedCustomers = safeJsonParse(req.body.eligibleCustomers, "all");
-      deal.eligibleCustomers = typeof parsedCustomers === "string" ? parsedCustomers : "all";
+      deal.eligibleCustomers =
+        typeof parsedCustomers === "string" ? parsedCustomers : "all";
     }
 
     // 3. Primitive & Vendor Scope Fields
@@ -1016,9 +1105,17 @@ exports.updateDeal = async (req, res) => {
         if (field === "isActive") {
           deal.isActive = String(req.body[field]) === "true";
         } else if (
-          ["minOrderAmount", "maxDiscountAmount", "usageLimit", "perCustomerLimit"].includes(field)
+          [
+            "minOrderAmount",
+            "maxDiscountAmount",
+            "usageLimit",
+            "perCustomerLimit",
+          ].includes(field)
         ) {
-          deal[field] = req.body[field] !== null && req.body[field] !== "" ? Number(req.body[field]) : null;
+          deal[field] =
+            req.body[field] !== null && req.body[field] !== ""
+              ? Number(req.body[field])
+              : null;
         } else {
           deal[field] = req.body[field];
         }
@@ -1300,7 +1397,30 @@ exports.getDealFormConfig = async (req, res) => {
         ];
         break;
 
-      default:
+      // case "custom_deal":
+      //   offerFields = [
+      //     {
+      //       name: "offerDetails.customFields",
+      //       label: "Custom Deal Attributes",
+      //       type: "key_value_pairs",
+      //       required: true,
+      //       placeholder: "Add custom name and value pairs...",
+      //       defaultValue: [],
+      //       description:
+      //         "Add custom fields with their respective names and values for this deal.",
+      //     },
+      //     {
+      //       name: "offerDetails.dealPrice",
+      //       label: "Deal Price (Rs.)",
+      //       type: "number",
+      //       required: true,
+      //       placeholder: "e.g. 1500",
+      //       defaultValue: 0,
+      //     },
+      //   ];
+      //   break;
+
+      // default:
         offerFields = [
           {
             name: "offerDetails.dealTitle",
@@ -1320,7 +1440,58 @@ exports.getDealFormConfig = async (req, res) => {
           },
         ];
         break;
-    }
+   
+    case "custom_deal":
+      default:
+        offerFields = [
+          {
+            name: "offerDetails.dealTitle",
+            label: "Deal Title",
+            type: "text",
+            required: true,
+            placeholder: "e.g. Special Weekend Deal",
+            defaultValue: "Weekend Special Offer",
+          },
+          {
+            name: "offerDetails.offerType",
+            label: "Offer Type",
+            type: "select",
+            required: true,
+            options: [
+              { label: "Percentage Discount", value: "percentage_discount" },
+              { label: "Fixed Discount", value: "fixed_discount" },
+              { label: "Special Price", value: "special_price" },
+              { label: "Buy X Get Y", value: "buy_x_get_y" },
+              { label: "Free Item", value: "free_item" },
+              { label: "Free Delivery", value: "free_delivery" },
+              {
+                label: "Payment Method Discount",
+                value: "payment_method_discount",
+              },
+              { label: "Other", value: "other" },
+            ],
+            defaultValue: "percentage_discount",
+          },
+          {
+            name: "offerDetails.discountValue",
+            label: "Discount / Value",
+            type: "number",
+            required: false,
+            placeholder: "30",
+            defaultValue: 30,
+          },
+          {
+            name: "minOrderAmount",
+            label: "Minimum Order Amount (Rs.)",
+            type: "number",
+            required: false,
+            placeholder: "1000",
+            defaultValue: 1000,
+          },
+        ];
+        break;
+    
+      }
 
     formConfig.sections.push({
       sectionId: "offer_details",

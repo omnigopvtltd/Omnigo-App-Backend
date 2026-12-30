@@ -20,6 +20,17 @@ const {
   sendNotificationToVendor,
 } = require("../utils/sendNotification");
 const Campaign = require("../models/Campaign");
+const Zone = require("../models/Zone");
+const { getFirestore } = require("firebase-admin/firestore");
+const { getAuth } = require("firebase-admin/auth");
+const app = require("../config/firebase");
+
+// ======================================================
+// FIREBASE TOKEN
+// ======================================================
+exports.createFirebaseToken = (userId, role = "vendor") => {
+  return getAuth(app).createCustomToken(userId, { role });
+};
 
 // ======================================================
 // CONFIGURATIONS & HELPERS
@@ -34,25 +45,32 @@ const transporter = nodemailer.createTransport({
   },
 });
 
-const generateToken = (vendor) => {
+exports.generateToken = (vendor) => {
   return jwt.sign({ id: vendor._id, role: "vendor" }, process.env.JWT_SECRET, {
-    expiresIn: "7d",
+    expiresIn: "30d",
   });
 };
 
-const sendVendorResponse = (res, message, payload, statusCode = 200) => {
+const sendVendorResponse = (
+  res,
+  message,
+  payload,
+  statusCode = 200,
+  firebaseToken,
+) => {
   // Extract vendor object whether passed directly or nested inside payload
   const vendorObj = payload.vendor || payload;
   const branchObj = payload.branch || null;
   // const tempPassword = payload.tempPassword || null;
 
   // Generate token from the actual vendor object
-  const token = generateToken(vendorObj);
+  const token = exports.generateToken(vendorObj);
 
   const responseBody = {
     success: true,
     message,
     token,
+    firebaseToken,
     vendor: {
       id: vendorObj._id || vendorObj.id,
       businessName: vendorObj.businessName || "",
@@ -621,6 +639,16 @@ exports.signup = async (req, res) => {
     } = req.body;
 
     const files = req.files || {};
+    const media = processLocalMediaFields(req.files, req.body, [
+      "profilePicture",
+      "cnicFrontPicture",
+      "cnicBackPicture",
+      "incorporationCertificate",
+      "foodSafetyLicense",
+      "ntnCertificate",
+      "logo",
+      "coverImage",
+    ]);
     const normalizedPhone = String(businessPhone).trim();
 
     // 1. Check existing vendor
@@ -657,39 +685,20 @@ exports.signup = async (req, res) => {
       ownerEmail: ownerEmail
         ? String(ownerEmail).toLowerCase().trim()
         : String(businessEmail).toLowerCase().trim(),
-      profilePicture: processMediaField(
-        profilePicture,
-        files.profilePicture?.[0],
-      ),
+      profilePicture: media.profilePicture || "",
 
       cnicNumber: cnicNumber || "",
-      cnicFrontPicture: processMediaField(
-        cnicFrontPicture,
-        files.cnicFrontPicture?.[0],
-      ),
-      cnicBackPicture: processMediaField(
-        cnicBackPicture,
-        files.cnicBackPicture?.[0],
-      ),
+      cnicFrontPicture: media.cnicFrontPicture || "",
+      cnicBackPicture: media.cnicBackPicture || "",
 
-      incorporationCertificate: processMediaField(
-        incorporationCertificate,
-        files.incorporationCertificate?.[0],
-      ),
-      foodSafetyLicense: processMediaField(
-        foodSafetyLicense,
-        files.foodSafetyLicense?.[0],
-      ),
-      ntnCertificate: processMediaField(
-        ntnCertificate,
-        files.ntnCertificate?.[0],
-      ),
+      incorporationCertificate: media.incorporationCertificate || "",
+      foodSafetyLicense: media.foodSafetyLicense || "",
+      ntnCertificate: media.ntnCertificate || "",
 
       businessType: businessType || "restaurant",
       category: category || "",
-      logo: processMediaField(logo, files.logo?.[0]),
-      coverImage: processMediaField(coverImage, files.coverImage?.[0]),
-      description: description || "",
+      logo: media.logo || "",
+      coverImage: media.coverImage || "",
       businessRegistrationNumber: businessRegistrationNumber || "",
       taxNumber: taxNumber || "",
       foodLicenseNumber: foodLicenseNumber || "",
@@ -742,7 +751,7 @@ exports.signup = async (req, res) => {
         city: b.city || "",
         location: {
           type: "Point",
-          coordinates: [Number(b.longitude) || 0, Number(b.latitude) || 0],
+          coordinates: [Number(b.latitude) || 0, Number(b.longitude) || 0],
         },
         isActive: true,
         isRushMode: false,
@@ -799,6 +808,23 @@ exports.signup = async (req, res) => {
     const vendorResponse = vendor.toObject();
     delete vendorResponse.password;
 
+    let firebaseToken = null;
+    try {
+      firebaseToken = await exports.createFirebaseToken(
+        vendor._id.toString(),
+        "vendor",
+      );
+
+        await Vendor.findOneAndUpdate(
+    { _id: vendor._id }, // Yahan user._id use karein
+    { firebaseToken },
+    { new: true } // Updated document wapas lene ke liye
+  );
+    } catch (e) {
+      console.error("Firebase custom token error:", e);
+      // login fail nahi karna, sirf chat ke liye token missing hoga
+    }
+
     return sendVendorResponse(
       res,
       "Vendor signup successful",
@@ -808,6 +834,7 @@ exports.signup = async (req, res) => {
         tempPassword: rawAutoPassword,
       },
       201,
+      firebaseToken,
     );
   } catch (err) {
     console.error("VENDOR SIGNUP ERROR:", err);
@@ -901,6 +928,9 @@ exports.register = async (req, res) => {
       businessEmail: businessEmail
         ? String(businessEmail).toLowerCase().trim()
         : "",
+      businessType: businessType
+        ? String(businessType).toLowerCase().trim()
+        : "",
       // password: hash,
 
       isPhoneVerified: false,
@@ -978,7 +1008,7 @@ exports.register = async (req, res) => {
         city: b.city || "",
         location: {
           type: "Point",
-          coordinates: [Number(b.longitude) || 0, Number(b.latitude) || 0],
+          coordinates: [Number(b.latitude) || 0, Number(b.longitude) || 0],
         },
         isActive: true,
         isRushMode: false,
@@ -1028,6 +1058,19 @@ exports.register = async (req, res) => {
         message: `${vendor.businessName} joined Omnigo. Get ready for new pickup orders!`,
         data: { type: "NEW_VENDOR_RIDER", vendorId: String(vendor._id) },
       });
+
+      if (
+        !vendorData.incorporationCertificate ||
+        vendorData.incorporationCertificate === ""
+      ) {
+        await sendNotificationToVendor({
+          vendorId,
+          role: "vendor",
+          type: "system",
+          title: "Notice: Registeration not completed!",
+          message: `Official incorporation certificates are currently optional to streamline your onboarding. However, you must submit your valid documents within 7 days to ensure uninterrupted store operations and account verification.`,
+        });
+      }
     } catch (notifErr) {
       console.error("FCM Notification Error (Non-blocking):", notifErr.message);
     }
@@ -1099,6 +1142,23 @@ exports.login = async (req, res) => {
     const vendorResponse = vendor.toObject();
     delete vendorResponse.password;
 
+    let firebaseToken = null;
+    try {
+      firebaseToken = await exports.createFirebaseToken(
+        vendor._id.toString(),
+        "vendor",
+      );
+
+        await Vendor.findOneAndUpdate(
+    { _id: vendor._id }, // Yahan user._id use karein
+    { firebaseToken },
+    { new: true } // Updated document wapas lene ke liye
+  );
+    } catch (e) {
+      console.error("Firebase custom token error:", e);
+      // login fail nahi karna, sirf chat ke liye token missing hoga
+    }
+
     await sendNotificationToVendor(req.app, {
       vendorId: `${vendor._id}`, // Must be valid ObjectId string
       role: "Vendor",
@@ -1107,7 +1167,13 @@ exports.login = async (req, res) => {
       type: "system", // Explicitly handle string
       // data: { orderId: "12345" },
     });
-    return sendVendorResponse(res, "Vendor login successful", vendorResponse);
+    return sendVendorResponse(
+      res,
+      "Vendor login successful",
+      vendorResponse,
+      201,
+      firebaseToken,
+    );
   } catch (err) {
     console.error("VENDOR LOGIN ERROR:", err);
     return res.status(500).json({ success: false, message: err.message });
@@ -1346,14 +1412,33 @@ exports.vendorSocialLogin = async (req, res) => {
     }
 
     // 3. Generate Auth JWT Token
-    const token = generateToken(vendor);
+    const token = exports.generateToken(vendor);
     const vendorResponse = vendor.toObject();
     delete vendorResponse.password;
+
+    let firebaseToken = null;
+    try {
+      firebaseToken = await exports.createFirebaseToken(
+        vendor._id.toString(),
+        "vendor",
+      );
+
+      
+      await Vendor.findOneAndUpdate(
+        { _id: vendor._id }, // Yahan user._id use karein
+        { firebaseToken },
+        { new: true }, // Updated document wapas lene ke liye
+      );
+    } catch (e) {
+      console.error("Firebase custom token error:", e);
+      // login fail nahi karna, sirf chat ke liye token missing hoga
+    }
 
     return res.status(200).json({
       success: true,
       message: `Vendor ${provider} social login successful`,
       token,
+      firebaseToken,
       data: vendorResponse,
     });
   } catch (err) {
@@ -1425,6 +1510,57 @@ exports.facebookLogin = async (req, res) => {
   }
 };
 
+exports.updateFcmToken = async (req, res) => {
+  try {
+    const { vendorId, fcmToken } = req.body;
+
+    await Vendor.findByIdAndUpdate(vendorId, { fcmToken });
+
+    return res.status(200).json({
+      success: true,
+      message: "FCM Token updated successfully",
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+};
+
+exports.firebaseToken = async (req, res) => {
+  try {
+    const firebaseToken = await exports.createFirebaseToken(
+      req.user.id,
+      "vendor",
+    );
+
+    await Vendor.findOneAndUpdate(
+      { _id: req.user.id }, // Yahan user._id use karein
+      { firebaseToken },
+      { new: true }, // Updated document wapas lene ke liye
+    );
+    res.json({ success: true, firebaseToken });
+  } catch (e) {
+    console.log(e);
+    res
+      .status(500)
+      .json({ success: false, message: "Failed to create firebase token" });
+  }
+};
+
+
+exports.updateFcmToken = async (req, res) => {
+  try {
+    const { vendorId, fcmToken } = req.body;
+
+    await Vendor.findByIdAndUpdate(vendorId, { fcmToken });
+
+    return res.status(200).json({
+      success: true,
+      message: "FCM Token updated successfully",
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+};
 // ======================================================
 // FORGOT & RESET PASSWORD
 // ======================================================
@@ -1766,8 +1902,8 @@ exports.updateVendorProfile = async (req, res) => {
             updatePayload.location = {
               type: "Point",
               coordinates: [
-                Number(branch.longitude) || 0,
                 Number(branch.latitude) || 0,
+                Number(branch.longitude) || 0,
               ],
             };
           }
@@ -2080,8 +2216,8 @@ exports.updateVendor = async (req, res) => {
             updatePayload.location = {
               type: "Point",
               coordinates: [
-                Number(branch.longitude) || 0,
                 Number(branch.latitude) || 0,
+                Number(branch.longitude) || 0,
               ],
             };
           }
@@ -2212,7 +2348,10 @@ exports.deleteVendor = async (req, res) => {
     }
 
     // Keep the catalog consistent — a vendor's products can't exist without it
+    await VendorBranch.deleteMany({ vendorId: vendor._id });
     await Product.deleteMany({ vendorId: vendor._id });
+    await Deal.deleteMany({ vendorId: vendor._id });
+    await Campaign.deleteMany({ vendorId: vendor._id });
 
     return res.status(200).json({
       success: true,
@@ -2370,7 +2509,9 @@ exports.getAllVendors = async (req, res) => {
 // =======================
 exports.getVendorById = async (req, res) => {
   try {
-    const vendorId = req.params.vendorId || req.user?.id;
+    const vendorId = req.params.id
+      ? req.params.id
+      : req.user?.id || req.user?._id || req.params.vendorId;
 
     if (!vendorId) {
       return res.status(400).json({
@@ -2380,15 +2521,18 @@ exports.getVendorById = async (req, res) => {
     }
 
     const vendor = await Vendor.findById(vendorId);
-    const vendorBranch = await VendorBranch.findById(vendorId);
 
-    res.json({
+    // FIX: Use findOne with vendorId field instead of findById
+    const vendorBranch = await VendorBranch.findOne({ vendorId: vendorId });
+
+    return res.status(200).json({
       success: true,
       vendor,
       vendorBranch,
     });
   } catch (err) {
-    res.status(500).json({
+    console.error("GET VENDOR BY ID ERROR:", err);
+    return res.status(500).json({
       success: false,
       message: err.message,
     });
@@ -2504,11 +2648,9 @@ exports.getVendorDashboardOverview = async (req, res) => {
     const openTime = vendorBranch?.openingHours?.monday?.open || "11:00";
     const closeTime = vendorBranch?.openingHours?.monday?.close || "12:00";
 
-    // 3. Aggregate Orders Metrics via Lookup with Products
+    // 3. Aggregate Orders Metrics & Correct Vendor-Specific Revenue
     const orderStats = await Order.aggregate([
-      // Unwind items to inspect productId
       { $unwind: "$items" },
-      // Lookup product details to match vendorId
       {
         $lookup: {
           from: "products",
@@ -2517,29 +2659,71 @@ exports.getVendorDashboardOverview = async (req, res) => {
           as: "productDetails",
         },
       },
-      { $unwind: "$productDetails" },
-      // Match orders where product belongs to this vendor
       {
-        $match: {
-          $or: [
-            { "productDetails.vendorId": vendorObjectId },
-            { "productDetails.vendor": vendorObjectId },
-            { "items.vendorId": vendorObjectId },
-            { vendorId: vendorObjectId },
-          ],
+        $unwind: { path: "$productDetails", preserveNullAndEmptyArrays: true },
+      },
+      {
+        $lookup: {
+          from: "deals",
+          localField: "items.dealId",
+          foreignField: "_id",
+          as: "dealDetails",
         },
       },
-      // Group back to unique order level
+      { $unwind: { path: "$dealDetails", preserveNullAndEmptyArrays: true } },
+      // Tag if item belongs to this vendor and calculate item total securely
+      {
+        $addFields: {
+          isThisVendorItem: {
+            $or: [
+              { $eq: ["$items.vendorId", vendorObjectId] },
+              { $eq: ["$productDetails.vendorId", vendorObjectId] },
+              { $eq: ["$productDetails.vendor", vendorObjectId] },
+              { $eq: ["$dealDetails.vendorId", vendorObjectId] },
+            ],
+          },
+          computedItemTotal: {
+            $ifNull: [
+              "$items.total",
+              {
+                $multiply: [
+                  { $ifNull: ["$items.price", 0] },
+                  { $ifNull: ["$items.quantity", 1] },
+                ],
+              },
+            ],
+          },
+        },
+      },
+      // Group by Order ID to calculate vendor's exact share per order
       {
         $group: {
           _id: "$_id",
           status: { $first: "$status" },
-          totalAmount: { $first: "$totalAmount" },
-          subtotal: { $first: "$subtotal" },
           createdAt: { $first: "$createdAt" },
+          stops: { $first: "$stops" },
+          vendorOrderRevenue: {
+            $sum: {
+              $cond: ["$isThisVendorItem", "$computedItemTotal", 0],
+            },
+          },
+          hasVendorItems: { $max: "$isThisVendorItem" },
+          hasVendorStop: {
+            $max: {
+              $in: [vendorObjectId, { $ifNull: ["$stops.vendorId", []] }],
+            },
+          },
         },
       },
-      // Group metrics for dashboard
+      // Filter orders belonging to this vendor
+      {
+        $match: {
+          $expr: {
+            $or: ["$hasVendorItems", "$hasVendorStop"],
+          },
+        },
+      },
+      // Group for overall dashboard metrics
       {
         $group: {
           _id: null,
@@ -2547,12 +2731,7 @@ exports.getVendorDashboardOverview = async (req, res) => {
           deliveredOrders: {
             $sum: {
               $cond: [
-                {
-                  $in: [
-                    "$status",
-                    ["completed", "delivered", "complete", "assigned"],
-                  ],
-                },
+                { $in: ["$status", ["completed", "delivered", "complete"]] },
                 1,
                 0,
               ],
@@ -2589,8 +2768,8 @@ exports.getVendorDashboardOverview = async (req, res) => {
           totalRevenue: {
             $sum: {
               $cond: [
-                { $ne: ["$status", "cancelled"] },
-                { $ifNull: ["$totalAmount", "$subtotal"] },
+                { $in: ["$status", ["completed", "delivered", "complete"]]},
+                "$vendorOrderRevenue",
                 0,
               ],
             },
@@ -2608,7 +2787,7 @@ exports.getVendorDashboardOverview = async (req, res) => {
       totalRevenue: 0,
     };
 
-    // 4. Weekly Chart Data
+    // 4. Weekly Chart Data (Vendor Specific)
     const rawChartData = await Order.aggregate([
       { $unwind: "$items" },
       {
@@ -2619,33 +2798,78 @@ exports.getVendorDashboardOverview = async (req, res) => {
           as: "productDetails",
         },
       },
-      { $unwind: "$productDetails" },
       {
-        $match: {
-          status: { $ne: "cancelled" },
-          $or: [
-            { "productDetails.vendorId": vendorObjectId },
-            { "productDetails.vendor": vendorObjectId },
-            { "items.vendorId": vendorObjectId },
-            { vendorId: vendorObjectId },
-          ],
+        $unwind: { path: "$productDetails", preserveNullAndEmptyArrays: true },
+      },
+      {
+        $lookup: {
+          from: "deals",
+          localField: "items.productId",
+          foreignField: "_id",
+          as: "dealDetails",
+        },
+      },
+      { $unwind: { path: "$dealDetails", preserveNullAndEmptyArrays: true } },
+      {
+        $lookup: {
+          from: "campaigns",
+          localField: "items.productId",
+          foreignField: "_id",
+          as: "campaignDetails",
+        },
+      },
+      { $unwind: { path: "$campaignDetails", preserveNullAndEmptyArrays: true } },
+      {
+        $addFields: {
+          isThisVendorItem: {
+            $or: [
+              { $eq: ["$items.vendorId", vendorObjectId] },
+              { $eq: ["$productDetails.vendorId", vendorObjectId] },
+              { $eq: ["$productDetails.vendor", vendorObjectId] },
+              { $eq: ["$dealDetails.vendorId", vendorObjectId] },
+              { $eq: ["$campaignDetails.vendorId", vendorObjectId] },
+            ],
+          },
+          computedItemTotal: {
+  $ifNull: ["$items.total", 0],
+}
         },
       },
       {
         $group: {
           _id: "$_id",
-          totalAmount: { $first: "$totalAmount" },
-          subtotal: { $first: "$subtotal" },
+          status: { $first: "$status" },
           createdAt: { $first: "$createdAt" },
+          vendorOrderRevenue: {
+            $sum: {
+              $cond: ["$isThisVendorItem", "$computedItemTotal", 0],
+            },
+          },
+          hasVendorItems: { $max: "$isThisVendorItem" },
+          hasVendorStop: {
+            $max: {
+              $in: [vendorObjectId, { $ifNull: ["$stops.vendorId", []] }],
+            },
+          },
+        },
+      },
+      {
+        $match: {
+          status: { $in: ["delivered", "completed", "complete"] },
+          $expr: {
+            $or: ["$hasVendorItems", "$hasVendorStop"],
+          },
         },
       },
       {
         $group: {
-          _id: { $dayOfWeek: "$createdAt" },
-          total: { $sum: { $ifNull: ["$totalAmount", "$subtotal"] } },
+         _id: { $dayOfWeek: { date: "$createdAt", timezone: "+05:00" } },
+          total: { $sum: "$vendorOrderRevenue" },
         },
       },
     ]);
+
+    console.log(rawChartData);
 
     const daysLookup = {
       2: "Mon",
@@ -2673,7 +2897,6 @@ exports.getVendorDashboardOverview = async (req, res) => {
     rawChartData.forEach((dbItem) => {
       const dayName = daysLookup[dbItem._id];
       const chartItem = fullWeekChart.find((d) => d.label === dayName);
-
       if (chartItem) {
         chartItem.amount = dbItem.total || 0;
         if (dbItem.total > maxSalesAmount) {
@@ -2765,7 +2988,6 @@ exports.getVendorPerformance = async (req, res) => {
     let previousPeriodEnd = new Date(now);
 
     if (timeframe === "daily") {
-      // Current: Today (00:00:00 to now), Previous: Yesterday
       currentPeriodStart.setHours(0, 0, 0, 0);
       previousPeriodEnd = new Date(currentPeriodStart);
       previousPeriodStart = new Date(currentPeriodStart);
@@ -2784,7 +3006,7 @@ exports.getVendorPerformance = async (req, res) => {
       previousPeriodStart.setFullYear(now.getFullYear() - 2);
     }
 
-    // Helper pipeline stage for vendor order aggregation
+    // Helper pipeline stage for vendor order aggregation with accurate item-level revenue
     const getVendorOrdersPipeline = (startDate, endDate) => [
       { $match: { createdAt: { $gte: startDate, $lte: endDate } } },
       { $unwind: "$items" },
@@ -2800,22 +3022,63 @@ exports.getVendorPerformance = async (req, res) => {
         $unwind: { path: "$productDetails", preserveNullAndEmptyArrays: true },
       },
       {
+        $lookup: {
+          from: "deals",
+          localField: "items.productId",
+          foreignField: "_id",
+          as: "dealDetails",
+        },
+      },
+      {
+        $unwind: { path: "$dealDetails", preserveNullAndEmptyArrays: true },
+      },
+      {
+        $lookup: {
+          from: "campaigns",
+          localField: "items.productId",
+          foreignField: "_id",
+          as: "campaignDetails",
+        },
+      },
+      {
+        $unwind: { path: "$campaignDetails", preserveNullAndEmptyArrays: true },
+      },
+      {
+        $addFields: {
+          isThisVendorItem: {
+            $or: [
+              { $eq: ["$items.vendorId", vendorObjectId] },
+              { $eq: ["$productDetails.vendorId", vendorObjectId] },
+              { $eq: ["$productDetails.vendor", vendorObjectId] },
+              { $eq: ["$dealDetails.vendorId", vendorObjectId] },
+              { $eq: ["$campaignDetails.vendorId", vendorObjectId] },
+            ],
+          },
+          computedItemTotal: {
+  $ifNull: ["$items.total", 0],
+}
+        },
+      },
+      {
         $match: {
-          status: { $ne: "cancelled" },
-          $or: [
-            { "productDetails.vendorId": vendorObjectId },
-            { "productDetails.vendor": vendorObjectId },
-            { "items.vendorId": vendorObjectId },
-            { vendorId: vendorObjectId },
-          ],
+          status: {$in: ["completed", "delivered", "complete"] },
+          $expr: {
+            $or: [
+              "$isThisVendorItem",
+              { $in: [vendorObjectId, { $ifNull: ["$stops.vendorId", []] }] },
+            ],
+          },
         },
       },
       {
         $group: {
           _id: "$_id",
-          totalAmount: { $first: "$totalAmount" },
-          subtotal: { $first: "$subtotal" },
           createdAt: { $first: "$createdAt" },
+          vendorOrderRevenue: {
+            $sum: {
+              $cond: ["$isThisVendorItem", "$computedItemTotal", 0],
+            },
+          },
         },
       },
     ];
@@ -2828,9 +3091,7 @@ exports.getVendorPerformance = async (req, res) => {
           $group: {
             _id: null,
             totalOrdersCount: { $sum: 1 },
-            totalRevenue: {
-              $sum: { $ifNull: ["$totalAmount", "$subtotal", 0] },
-            },
+            totalRevenue: { $sum: "$vendorOrderRevenue" },
           },
         },
       ]),
@@ -2840,9 +3101,7 @@ exports.getVendorPerformance = async (req, res) => {
           $group: {
             _id: null,
             totalOrdersCount: { $sum: 1 },
-            totalRevenue: {
-              $sum: { $ifNull: ["$totalAmount", "$subtotal", 0] },
-            },
+            totalRevenue: { $sum: "$vendorOrderRevenue" },
           },
         },
       ]),
@@ -2874,12 +3133,11 @@ exports.getVendorPerformance = async (req, res) => {
         {
           $group: {
             _id: { $hour: "$createdAt" },
-            totalSales: { $sum: { $ifNull: ["$totalAmount", "$subtotal", 0] } },
+            totalSales: { $sum: "$vendorOrderRevenue" },
           },
         },
       ]);
 
-      // Hourly slots (e.g., 00:00, 04:00, 08:00, 12:00, 16:00, 20:00)
       const hoursList = [0, 4, 8, 12, 16, 20];
       chartDataFormatted = hoursList.map((hr) => {
         const found = rawChartData.filter(
@@ -2895,8 +3153,8 @@ exports.getVendorPerformance = async (req, res) => {
         ...getVendorOrdersPipeline(currentPeriodStart, now),
         {
           $group: {
-            _id: { $dayOfWeek: "$createdAt" }, // 1=Sun, 2=Mon...
-            totalSales: { $sum: { $ifNull: ["$totalAmount", "$subtotal", 0] } },
+            _id: { $dayOfWeek: { date: "$createdAt", timezone: "+05:00" } }, // 1=Sun, 2=Mon...
+            totalSales: { $sum: "$vendorOrderRevenue" },
           },
         },
       ]);
@@ -2992,6 +3250,8 @@ exports.vendorsMenu = async (req, res) => {
       });
     }
 
+    const now = new Date();
+
     const vendorObjectId = new mongoose.Types.ObjectId(vendorId);
 
     // 1. Fetch Deals, Special Types, Vendor Schema, & Products Grouped by Category
@@ -3061,6 +3321,7 @@ exports.vendorsMenu = async (req, res) => {
           $match: {
             vendorId: vendorObjectId,
             type: { $in: ["special", "popular", "featured", "new"] },
+            //  endDate : { $gte: now }
           },
         },
         {
@@ -3074,6 +3335,7 @@ exports.vendorsMenu = async (req, res) => {
                 price: "$price",
                 images: "$images",
                 isFavourite: "$isFavourite",
+                isAvailable: "$isAvailable",
                 rating: "$rating",
               },
             },
@@ -3099,6 +3361,7 @@ exports.vendorsMenu = async (req, res) => {
                 price: "$price",
                 images: "$images",
                 isFavourite: "$isFavourite",
+                isAvailable: "$isAvailable",
                 rating: "$rating",
               },
             },
@@ -3185,7 +3448,7 @@ exports.vendorsMenu = async (req, res) => {
     });
 
     // 5. Section 3: Vendor Categories (With Dynamic Fallback)
-    const storeCategories = vendorDoc?.categories || [];
+    const storeCategories = vendorDoc?.categories || vendorDoc?.category || [];
     const addedCategories = new Set();
 
     if (storeCategories.length > 0) {
@@ -3230,6 +3493,7 @@ exports.vendorsMenu = async (req, res) => {
 
 exports.vendorMenu = async (req, res) => {
   try {
+    //  const now = new Date();
     let vendorId;
     if (!req.params?.vendorId) {
       vendorId = req.user?.id || req.user?._id;
@@ -3258,7 +3522,13 @@ exports.vendorMenu = async (req, res) => {
     ] = await Promise.all([
       // Group Active Campaigns
       Campaign.aggregate([
-        { $match: { vendorId: vendorObjectId, isActive: true } },
+        {
+          $match: {
+            vendorId: vendorObjectId,
+            isActive: true,
+            endDate: { $gte: now },
+          },
+        },
         { $sort: { createdAt: -1 } },
         {
           $group: {
@@ -3284,7 +3554,13 @@ exports.vendorMenu = async (req, res) => {
 
       // Group Active Deals
       Deal.aggregate([
-        { $match: { vendorId: vendorObjectId, isActive: true } },
+        {
+          $match: {
+            vendorId: vendorObjectId,
+            isActive: true,
+            endDate: { $gte: now },
+          },
+        },
         { $sort: { isFeatured: -1, createdAt: -1 } },
         {
           $group: {
@@ -3326,6 +3602,7 @@ exports.vendorMenu = async (req, res) => {
                 price: "$price",
                 images: "$images",
                 isFavourite: "$isFavourite",
+                isAvailable: "$isAvailable",
                 rating: "$rating",
                 category: "$category",
               },
@@ -3352,6 +3629,7 @@ exports.vendorMenu = async (req, res) => {
                 price: "$price",
                 images: "$images",
                 isFavourite: "$isFavourite",
+                isAvailable: "$isAvailable",
                 rating: "$rating",
                 category: "$category",
               },
@@ -3446,6 +3724,7 @@ exports.vendorMenu = async (req, res) => {
         tag,
         images: product.images || [],
         isFavourite: Boolean(product.isFavourite),
+        isAvailable: Boolean(product.isAvailable),
         rating: product.rating || { average: 0, count: 0 },
       };
     };
@@ -3531,7 +3810,7 @@ exports.vendorMenu = async (req, res) => {
     });
 
     // Section D: Vendor Categories
-    const storeCategories = vendorDoc?.categories || [];
+    const storeCategories = vendorDoc?.categories || vendorDoc?.category || [];
     const addedCategories = new Set();
 
     if (storeCategories.length > 0) {
@@ -3573,7 +3852,6 @@ exports.vendorMenu = async (req, res) => {
     });
   }
 };
-``;
 
 exports.vendorMenuProducts = async (req, res) => {
   try {
@@ -3760,6 +4038,100 @@ exports.vendorMenuProducts = async (req, res) => {
   }
 };
 
+// exports.toggleRushMode = async (req, res) => {
+//   try {
+//     const vendorId = req.user?.id || req.user?._id;
+
+//     if (!vendorId) {
+//       return res.status(400).json({
+//         success: false,
+//         message: "Vendor ID missing from authentication token",
+//       });
+//     }
+
+//     // 1. Fetch main Vendor details for metadata
+//     const vendor = await Vendor.findById(vendorId).select(
+//       "businessName isActive",
+//     );
+
+//     if (!vendor) {
+//       return res.status(404).json({
+//         success: false,
+//         message: "Vendor account not found",
+//       });
+//     }
+
+//     // 2. Fetch current VendorBranch state (using vendorId ref or direct ID)
+//     let branch = await VendorBranch.findOne({ vendorId: vendorId }).select(
+//       "isRushMode",
+//     );
+
+//     // Fallback: If vendorId is itself the Branch ID
+//     if (!branch) {
+//       branch = await VendorBranch.findById(vendorId).select("isRushMode");
+//     }
+
+//     if (!branch) {
+//       return res.status(404).json({
+//         success: false,
+//         message: "Vendor branch not found",
+//       });
+//     }
+
+//     // 3. Determine target status
+//     const currentRushState = Boolean(branch.isRushMode);
+
+//     let targetRushState;
+//     if (req.body && typeof req.body.isRushMode === "boolean") {
+//       targetRushState = req.body.isRushMode;
+//     } else if (req.body && typeof req.body.rushMode === "boolean") {
+//       targetRushState = req.body.rushMode;
+//     } else {
+//       targetRushState = !currentRushState;
+//     }
+
+//     // 4. Update VendorBranch atomically
+//     const updatedBranch = await VendorBranch.findByIdAndUpdate(
+//       branch._id,
+//       { $set: { isRushMode: targetRushState } },
+//       { new: true, runValidators: true },
+//     ).select("isRushMode");
+
+//     // 5. Real-time updates via Socket IO
+//     const io = req.app.get("io");
+//     if (io) {
+//       io.to(`vendor:${vendorId}`).emit("rushModeToggled", {
+//         vendorId,
+//         isRushMode: updatedBranch.isRushMode,
+//         message: `Rush mode is now ${updatedBranch.isRushMode ? "ENABLED" : "DISABLED"}`,
+//       });
+
+//       io.to(`vendorCatalog:${vendorId}`).emit("vendorRushModeUpdated", {
+//         vendorId,
+//         isRushMode: updatedBranch.isRushMode,
+//       });
+//     }
+
+//     return res.status(200).json({
+//       success: true,
+//       message: `Rush mode successfully ${
+//         updatedBranch.isRushMode ? "activated" : "deactivated"
+//       }`,
+//       vendor: {
+//         businessName: vendor.businessName,
+//         isRushMode: Boolean(updatedBranch.isRushMode),
+//         isActive: vendor.isActive,
+//       },
+//     });
+//   } catch (err) {
+//     console.error("TOGGLE RUSH MODE ERROR:", err);
+//     return res.status(500).json({
+//       success: false,
+//       message: err.message,
+//     });
+//   }
+// };
+
 exports.toggleRushMode = async (req, res) => {
   try {
     const vendorId = req.user?.id || req.user?._id;
@@ -3783,12 +4155,11 @@ exports.toggleRushMode = async (req, res) => {
       });
     }
 
-    // 2. Fetch current VendorBranch state (using vendorId ref or direct ID)
+    // 2. Fetch current VendorBranch state
     let branch = await VendorBranch.findOne({ vendorId: vendorId }).select(
       "isRushMode",
     );
 
-    // Fallback: If vendorId is itself the Branch ID
     if (!branch) {
       branch = await VendorBranch.findById(vendorId).select("isRushMode");
     }
@@ -3812,27 +4183,65 @@ exports.toggleRushMode = async (req, res) => {
       targetRushState = !currentRushState;
     }
 
-    // 4. Update VendorBranch atomically
+    // 4. Update VendorBranch atomically in MongoDB
     const updatedBranch = await VendorBranch.findByIdAndUpdate(
       branch._id,
       { $set: { isRushMode: targetRushState } },
       { new: true, runValidators: true },
     ).select("isRushMode");
 
-    // 5. Real-time updates via Socket IO
-    const io = req.app.get("io");
-    if (io) {
-      io.to(`vendor:${vendorId}`).emit("rushModeToggled", {
-        vendorId,
-        isRushMode: updatedBranch.isRushMode,
-        message: `Rush mode is now ${updatedBranch.isRushMode ? "ENABLED" : "DISABLED"}`,
-      });
-
-      io.to(`vendorCatalog:${vendorId}`).emit("vendorRushModeUpdated", {
-        vendorId,
-        isRushMode: updatedBranch.isRushMode,
-      });
+    // ====================================================
+    // 5. SIMPLE REAL-TIME UPDATE TO FIREBASE FIRESTORE
+    // ====================================================
+    try {
+      const db = getFirestore(); // Uses app initialized in your existing firebase file
+      await db
+        .collection("vendors")
+        .doc(vendorId.toString())
+        .set(
+          {
+            isRushMode: Boolean(updatedBranch.isRushMode),
+            updatedAt: new Date().toISOString(),
+          },
+          { merge: true },
+        );
+    } catch (fbErr) {
+      console.error("Firebase Sync Warning:", fbErr.message);
     }
+
+    // 6. Real-time updates via Socket IO
+    // const io = req.app.get("io");
+    // if (io) {
+    //   io.to(`vendor:${vendorId}`).emit("rushModeToggled", {
+    //     vendorId,
+    //     isRushMode: updatedBranch.isRushMode,
+    //     message: `Rush mode is now ${
+    //       updatedBranch.isRushMode ? "ENABLED" : "DISABLED"
+    //     }`,
+    //   });
+
+    //   io.to(`vendorCatalog:${vendorId}`).emit("vendorRushModeUpdated", {
+    //     vendorId,
+    //     isRushMode: updatedBranch.isRushMode,
+    //   });
+    // }
+
+    // Send Notification
+    sendNotificationToVendor(req.app, {
+      vendorId: vendorId,
+      role: "Vendor",
+      title: `Rush Mode ${
+        updatedBranch.isRushMode ? "activated" : "deactivated"
+      }`,
+      message: `You have ${
+        updatedBranch.isRushMode ? "activated" : "deactivated"
+      } Rush Mode. ${
+        updatedBranch.isRushMode
+          ? "Rush Mode activation may affect your orders"
+          : ""
+      }`,
+      type: "rush_mode",
+    });
 
     return res.status(200).json({
       success: true,
@@ -3895,38 +4304,70 @@ exports.toggleAvailability = async (req, res) => {
     }
 
     // 3. Determine target status
-    const currentRushState = Boolean(branch.isOpen);
+    const currentOpenState = Boolean(branch.isOpen);
 
-    let targetRushState;
+    let targetOpenState;
     if (req.body && typeof req.body.isOpen === "boolean") {
-      targetRushState = req.body.isOpen;
-    } else if (req.body && typeof req.body.rushMode === "boolean") {
-      targetRushState = req.body.rushMode;
+      targetOpenState = req.body.isOpen;
+    } else if (req.body && typeof req.body.isOpen === "boolean") {
+      targetOpenState = req.body.isOpen;
     } else {
-      targetRushState = !currentRushState;
+      targetOpenState = !currentOpenState;
     }
 
     // 4. Update VendorBranch atomically
     const updatedBranch = await VendorBranch.findByIdAndUpdate(
       branch._id,
-      { $set: { isOpen: targetRushState } },
+      { $set: { isOpen: targetOpenState } },
       { new: true, runValidators: true },
     ).select("isOpen");
 
-    // 5. Real-time updates via Socket IO
-    const io = req.app.get("io");
-    if (io) {
-      io.to(`vendor:${vendorId}`).emit("rushModeToggled", {
-        vendorId,
-        isOpen: updatedBranch.isOpen,
-        message: `Vendor is now ${updatedBranch.isOpen ? "OPEN" : "CLOSED"}`,
-      });
-
-      io.to(`vendorCatalog:${vendorId}`).emit("vendorRushModeUpdated", {
-        vendorId,
-        isOpen: updatedBranch.isOpen,
-      });
+    // ====================================================
+    // 5. SIMPLE REAL-TIME UPDATE TO FIREBASE FIRESTORE
+    // ====================================================
+    try {
+      const db = getFirestore(); // Uses app initialized in your existing firebase file
+      await db
+        .collection("vendors")
+        .doc(vendorId.toString())
+        .set(
+          {
+            isOpen: Boolean(updatedBranch.isOpen),
+            updatedAt: new Date().toISOString(),
+          },
+          { merge: true },
+        );
+    } catch (fbErr) {
+      console.error("Firebase Sync Warning:", fbErr.message);
     }
+
+    // 5. Real-time updates via Socket IO
+    // const io = req.app.get("io");
+    // if (io) {
+    //   io.to(`vendor:${vendorId}`).emit("rushModeToggled", {
+    //     vendorId,
+    //     isOpen: updatedBranch.isOpen,
+    //     message: `Vendor is now ${updatedBranch.isOpen ? "OPEN" : "CLOSED"}`,
+    //   });
+
+    //   io.to(`vendorCatalog:${vendorId}`).emit("vendorRushModeUpdated", {
+    //     vendorId,
+    //     isOpen: updatedBranch.isOpen,
+    //   });
+    // }
+
+    // Send Notification
+    sendNotification(req.app, {
+      vendorId: vendorId,
+      role: "Vendor",
+      title: `${vendor.businessName} ${
+        updatedBranch.isOpen ? "available" : "not available"
+      }`,
+      message: `${vendor.businessName} ${
+        updatedBranch.isOpen ? "is open now" : "is close Now"
+      }`,
+      type: "rush_mode",
+    });
 
     return res.status(200).json({
       success: true,
@@ -4168,37 +4609,37 @@ exports.getHomeChefById = async (req, res) => {
 //   }
 // };
 
-// =====================================
-// GET SINGLE VENDOR
-// =====================================
-exports.getVendorById = async (req, res) => {
-  try {
-    const vendor = await Vendor.findById(req.params.id).select(
-      "businessName logo businessDescription coverImage rating isActive deliveryFee deliveryTime isFreeDelivery openingHours",
-    );
-    // .populate(
-    //   "ownerId",
-    //   "name email phone",
-    // );
+// // =====================================
+// // GET SINGLE VENDOR
+// // =====================================
+// exports.getVendorById = async (req, res) => {
+//   try {
+//     const vendor = await Vendor.findById(req.params.id).select(
+//       "businessName logo businessDescription coverImage rating isActive deliveryFee deliveryTime isFreeDelivery openingHours",
+//     );
+//     // .populate(
+//     //   "ownerId",
+//     //   "name email phone",
+//     // );
 
-    if (!vendor) {
-      return res.status(404).json({
-        success: false,
-        message: "Vendor not found",
-      });
-    }
+//     if (!vendor) {
+//       return res.status(404).json({
+//         success: false,
+//         message: "Vendor not found",
+//       });
+//     }
 
-    return res.status(200).json({
-      success: true,
-      vendor,
-    });
-  } catch (err) {
-    return res.status(500).json({
-      success: false,
-      message: err.message,
-    });
-  }
-};
+//     return res.status(200).json({
+//       success: true,
+//       vendor,
+//     });
+//   } catch (err) {
+//     return res.status(500).json({
+//       success: false,
+//       message: err.message,
+//     });
+//   }
+// };
 
 // =====================================
 // GET VENDOR CATEGORIES
@@ -4270,6 +4711,12 @@ exports.deleteAccount = async (req, res) => {
     //   secure: process.env.NODE_ENV === "production",
     //   sameSite: "strict",
     // });
+
+    // Keep the catalog consistent — a vendor's products can't exist without it
+    await VendorBranch.deleteMany({ vendorId: vendor._id });
+    await Product.deleteMany({ vendorId: vendor._id });
+    await Deal.deleteMany({ vendorId: vendor._id });
+    await Campaign.deleteMany({ vendorId: vendor._id });
 
     return res.status(200).json({
       success: true,

@@ -9,14 +9,15 @@ const FoodCategories = require("../models/FoodCategories");
 const Campaign = require("../models/Campaign");
 const { handleImageUploads } = require("../utils/cloudinaryUpload");
 const Deal = require("../models/Deal");
+const { getFirestore } = require("firebase-admin/firestore");
 
-// Helper: Evaluates Best Storewide All-Items Deal for a given product
-const applyUniversalDealToProduct = (productObj, activePromos = []) => {
+// Helper: Evaluates Best Deal for a given product
+const applyUniversalDealToProduct = async (productObj, activePromos = []) => {
   const prodVendorId = productObj.vendorId?._id
     ? productObj.vendorId._id.toString()
     : productObj.vendorId
-    ? productObj.vendorId.toString()
-    : null;
+      ? productObj.vendorId.toString()
+      : null;
 
   const prodIdStr = productObj._id ? productObj._id.toString() : null;
   const prodCatStr = (productObj.category?.name || productObj.category || "")
@@ -36,10 +37,9 @@ const applyUniversalDealToProduct = (productObj, activePromos = []) => {
     const pVendorId = promo.vendorId?._id
       ? promo.vendorId._id.toString()
       : promo.vendorId
-      ? promo.vendorId.toString()
-      : null;
+        ? promo.vendorId.toString()
+        : null;
 
-    // Filter by Vendor (or global vendor-less deal)
     return !pVendorId || pVendorId === prodVendorId;
   });
 
@@ -48,38 +48,62 @@ const applyUniversalDealToProduct = (productObj, activePromos = []) => {
   const categoryPromos = [];
   const storeWidePromos = [];
 
-  vendorPromos.forEach((promo) => {
+  for (const promo of vendorPromos) {
     const appliesTo = promo.appliesTo || "all_items";
 
-    // // A. Specific Product Match
-    // if (appliesTo === "specific_items") {
-    //   const itemsList = promo.applicableProducts || promo.applicableItems || [];
-    //   const isMatched = itemsList.some((item) => {
-    //     const itemId = item._id ? item._id.toString() : item.toString();
-    //     return itemId === prodIdStr;
-    //   });
-    //   if (isMatched) itemSpecificPromos.push(promo);
-    // }
-    // // B. Category Match
-    // else if (appliesTo === "category") {
-    //   const catList = promo.applicableCategories || [];
-    //   const isMatched = catList.some((cat) => {
-    //     const catNameOrId = (cat.name || cat.categoryName || cat).toString().toLowerCase();
-    //     return catNameOrId === prodCatStr;
-    //   });
-    //   if (isMatched) categoryPromos.push(promo);
-    // }
+    // B. Category Match
+    if (appliesTo === "category") {
+      const catList = promo.applicableCategories || [];
+
+      const matchResults = await Promise.all(
+        catList.map(async (cat) => {
+          let catDoc =
+            cat && (cat.name || cat.categoryName || cat.slug) ? cat : null;
+
+          if (!catDoc) {
+            catDoc = await FoodCategories.findById(cat._id || cat).lean();
+          }
+
+          if (!catDoc) return false;
+
+          const catName = (
+            catDoc.name ||
+            catDoc.categoryName ||
+            catDoc.slug ||
+            catDoc.categorySlug ||
+            ""
+          )
+            .toString()
+            .trim()
+            .toLowerCase();
+
+          return catName === prodCatStr.trim().toLowerCase();
+        }),
+      );
+
+      // console.log("Matched Results ", matchResults);
+      const isMatched = matchResults.some(Boolean);
+      // console.log(isMatched);
+      if (isMatched) {
+        // console.log("CATEGORY PROMO MATCHED:", promo);
+        categoryPromos.push(promo);
+      }
+    }
     // C. Storewide Match
-     if (appliesTo === "all_items") {
+    else if (appliesTo === "all_items") {
       storeWidePromos.push(promo);
     }
-  });
+  }
 
   // 📌 GOLDEN PRECEDENCE RULE: Item > Category > Storewide
   let candidatePromos = [];
   if (itemSpecificPromos.length > 0) {
     candidatePromos = itemSpecificPromos;
   } else if (categoryPromos.length > 0) {
+    // console.log(
+    //   "CATEGORY PROMOS FOUND:",
+    //   categoryPromos.map((p) => p._id),
+    // );
     candidatePromos = categoryPromos;
   } else {
     candidatePromos = storeWidePromos;
@@ -90,10 +114,21 @@ const applyUniversalDealToProduct = (productObj, activePromos = []) => {
   let hasActiveDeal = false;
   let dealTag = null;
 
+  // console.log(
+  //   "Candidate Promos for Product",
+  //   productObj._id,
+  //   candidatePromos,
+  //   candidatePromos.map((p) => p._id),
+  // );
   candidatePromos.forEach((promo) => {
     const offer = promo.offerDetails || {};
-    const discountType = offer.discountType || promo.discountType || "percentage";
-    const discountVal = Number(offer.discountValue !== undefined ? offer.discountValue : promo.discountValue || 0);
+    const discountType =
+      offer.discountType || promo.discountType || "percentage";
+    const discountVal = Number(
+      offer.discountValue !== undefined
+        ? offer.discountValue
+        : promo.discountValue || 0,
+    );
     const maxCap = Number(offer.maxDiscountAmount || 0);
 
     let calculatedPrice = productObj.price;
@@ -107,7 +142,10 @@ const applyUniversalDealToProduct = (productObj, activePromos = []) => {
       if (maxCap > 0) rawDiscount = Math.min(rawDiscount, maxCap);
       calculatedPrice = Math.max(0, Math.round(productObj.price - rawDiscount));
       tagString = `${discountVal}% OFF`;
-    } else if ((discountType === "fixed_amount" || discountType === "fixed") && discountVal > 0) {
+    } else if (
+      (discountType === "fixed_amount" || discountType === "fixed") &&
+      discountVal > 0
+    ) {
       calculatedPrice = Math.max(0, productObj.price - discountVal);
       tagString = `Rs. ${discountVal} OFF`;
     }
@@ -119,6 +157,13 @@ const applyUniversalDealToProduct = (productObj, activePromos = []) => {
     }
   });
 
+  // console.log(
+  //   "Best Deal for Product",
+  //   productObj._id,
+  //   bestDiscountPrice,
+  //   hasActiveDeal,
+  //   dealTag,
+  // );
   return {
     discountPrice: bestDiscountPrice,
     hasActiveDeal,
@@ -265,39 +310,101 @@ exports.createProduct = async (req, res) => {
     // }
 
     const productImages = await handleImageUploads(req, "images", "products");
+    const safeImages = Array.isArray(productImages) ? productImages : [];
 
-    // 4. Dynamic Subcategory Auto-Creation Logic
-    if (subcategory && subcategory.trim() !== "") {
-      const trimmedSubCategory = subcategory.trim();
+    // Helper for matching & slug generation
+    const normalizeKey = (val = "") =>
+      String(val)
+        .toLowerCase()
+        .trim()
+        .replace(/[-_\s]+/g, " ");
 
-      const foodCategoryDoc = await FoodCategories.findOne({
-        $or: [
-          { categoryName: { $regex: new RegExp(`^${category.trim()}$`, "i") } },
-          { categorySlug: category.toLowerCase().trim() },
-        ],
+    const toSlug = (val = "") =>
+      String(val)
+        .toLowerCase()
+        .trim()
+        .replace(/[^a-z0-9\s-]/g, "")
+        .replace(/[\s_-]+/g, "-")
+        .replace(/^-+|-+$/g, "");
+
+    let finalCategory = category.trim();
+    let finalSubCategory = subcategory ? subcategory.trim() : "";
+
+    const defaultCategoryImage =
+      safeImages.length > 0
+        ? safeImages[0]
+        : "https://example.com/default-category.jpg";
+
+    // 4. Dynamic Parent Category & Subcategory Auto-Creation Logic
+    const targetCategoryKey = normalizeKey(finalCategory);
+    const targetCategorySlug = toSlug(finalCategory);
+    const escapedCategory = finalCategory.replace(
+      /[.*+?^${}()|[\]\\]/g,
+      "\\$&",
+    );
+
+    // Step 4A: Find existing Parent Category (by name, slug, or normalized key)
+    let foodCategoryDoc = await FoodCategories.findOne({
+      $or: [
+        { categoryName: { $regex: new RegExp(`^${escapedCategory}$`, "i") } },
+        { categorySlug: targetCategorySlug },
+      ],
+    });
+
+    // Step 4B: Agar Parent Category maujood nahi hai, toh nayi create karein
+    if (!foodCategoryDoc) {
+      const initialSubCategories = [];
+
+      if (finalSubCategory !== "") {
+        initialSubCategories.push({
+          name: finalSubCategory,
+          slug: toSlug(finalSubCategory),
+          image: defaultCategoryImage,
+          status: "active",
+        });
+      }
+
+      foodCategoryDoc = await FoodCategories.create({
+        categoryName: finalCategory,
+        categorySlug: targetCategorySlug,
+        description: `${finalCategory} items`,
+        image: defaultCategoryImage,
+        icon: "🍽️",
+        subCategories: initialSubCategories,
+        status: "active",
+        isFeatured: false,
       });
+    } else {
+      // Existing category ka canonical naam use karein taake casing consistent rahe
+      finalCategory = foodCategoryDoc.categoryName;
 
-      if (foodCategoryDoc) {
-        // Check if subcategory already exists under this parent category
-        const subExists = foodCategoryDoc.subCategories.some(
-          (sub) => sub.name.toLowerCase() === trimmedSubCategory.toLowerCase(),
-        );
+      // Step 4C: Parent category mil gayi, ab Subcategory check/add karein
+      if (finalSubCategory !== "") {
+        const targetSubKey = normalizeKey(finalSubCategory);
+        const targetSubSlug = toSlug(finalSubCategory);
 
-        // If subcategory does NOT exist, create it with product image
-        if (!subExists) {
-          // Select 1st uploaded image file or URL for subcategory image
-          const subCategoryImage =
-            productImages.length > 0
-              ? productImages[0]
-              : "https://example.com/default-subcategory.jpg";
+        foodCategoryDoc.subCategories = foodCategoryDoc.subCategories || [];
 
+        const matchedSub = foodCategoryDoc.subCategories.find((sub) => {
+          const subNameKey = normalizeKey(sub.name || "");
+          const subSlugKey = normalizeKey(sub.slug || "");
+          return (
+            subNameKey === targetSubKey ||
+            subSlugKey === targetSubKey ||
+            (sub.slug && sub.slug.toLowerCase() === targetSubSlug)
+          );
+        });
+
+        if (matchedSub) {
+          finalSubCategory = matchedSub.name;
+        } else {
           foodCategoryDoc.subCategories.push({
-            name: trimmedSubCategory,
-            image: subCategoryImage,
+            name: finalSubCategory,
+            slug: targetSubSlug,
+            image: defaultCategoryImage,
             status: "active",
           });
 
-          // Triggers pre-save hook for slug auto-generation
           await foodCategoryDoc.save();
         }
       }
@@ -307,13 +414,13 @@ exports.createProduct = async (req, res) => {
     const product = await Product.create({
       name,
       description,
-      images: productImages,
+      images: safeImages || productImages,
       weight,
       quantity,
       belongsTo,
       vendorId,
-      category,
-      subcategory,
+      category: finalCategory.toLowerCase(),
+      subcategory: finalSubCategory,
       price,
       discountPrice: discountPrice || null,
       variations:
@@ -506,7 +613,11 @@ exports.getAllProducts = async (req, res) => {
     const pageNum = Math.max(parseInt(page, 10) || 1, 1);
     const limitNum = Math.max(parseInt(limit, 10) || 20, 1);
     const skip = (pageNum - 1) * limitNum;
-    const sort = { [sortBy]: sortOrder === "asc" ? 1 : -1 };
+    const order = sortOrder === "asc" ? 1 : -1;
+
+    // Secondary sort (_id) lazmi lagayein taake pagination stable rahe
+    const sort =
+      sortBy === "_id" ? { _id: order } : { [sortBy]: order, _id: order };
 
     // 1. Fetch Products
     const [products, total] = await Promise.all([
@@ -518,6 +629,8 @@ exports.getAllProducts = async (req, res) => {
         .lean(),
       Product.countDocuments(query),
     ]);
+
+    let totalPages = Math.ceil(total / limitNum) || 1;
 
     // 2. Fetch Active Deals
     const now = new Date();
@@ -646,9 +759,14 @@ exports.getAllProducts = async (req, res) => {
     return res.status(200).json({
       success: true,
       count: enrichedProducts.length,
-      total,
-      page: pageNum,
-      totalPages: Math.ceil(total / limitNum) || 1,
+      pagination: {
+        currentPage: pageNum,
+        limit: limitNum,
+        totalItems: total,
+        totalPages,
+        hasNextPage: pageNum < totalPages,
+        hasPrevPage: pageNum > 1,
+      },
       products: enrichedProducts,
     });
   } catch (err) {
@@ -707,11 +825,13 @@ exports.getOmnigoMartProducts = async (req, res) => {
       Product.countDocuments(query),
     ]);
 
+    const totalPages = Math.ceil(total / limitNum) || 1;
+
     const formattedProducts = products.map((item) => ({
       id: item._id,
       name: item.name,
       weight: item.weight,
-      image: item.image,
+      image: item.images[0], // Assuming the first image is the primary/cover photo
       description: item.description,
       price: item.price,
       quantity: item.quantity,
@@ -723,9 +843,14 @@ exports.getOmnigoMartProducts = async (req, res) => {
     return res.status(200).json({
       success: true,
       count: products.length,
-      total,
-      page: pageNum,
-      totalPages: Math.ceil(total / limitNum) || 1,
+      pagination: {
+        currentPage: pageNum,
+        limit: limitNum,
+        totalItems: total,
+        totalPages,
+        hasNextPage: pageNum < totalPages,
+        hasPrevPage: pageNum > 1,
+      },
       products: formattedProducts,
     });
   } catch (err) {
@@ -789,11 +914,13 @@ exports.getOmnigoMartProductsCategries = async (req, res) => {
       Product.countDocuments(query),
     ]);
 
+    const totalPages = Math.ceil(total / limitNum) || 1;
+
     const formattedProducts = products.map((item) => ({
       id: item._id,
       name: item.name,
       weight: item.weight,
-      image: item.image,
+      image: item.images[0],
       description: item.description,
       price: item.price,
       quantity: item.quantity,
@@ -805,9 +932,14 @@ exports.getOmnigoMartProductsCategries = async (req, res) => {
     return res.status(200).json({
       success: true,
       count: products.length,
-      total,
-      page: pageNum,
-      totalPages: Math.ceil(total / limitNum) || 1,
+      pagination: {
+        currentPage: pageNum,
+        limit: limitNum,
+        totalItems: total,
+        totalPages,
+        hasNextPage: pageNum < totalPages,
+        hasPrevPage: pageNum > 1,
+      },
       products: formattedProducts,
     });
   } catch (err) {
@@ -967,11 +1099,19 @@ exports.getOmnigoMartProductsCategries = async (req, res) => {
 // =====================================
 exports.getProductsByCategory = async (req, res) => {
   try {
-    const { category, subcategory, search } = req.query;
+    const {
+      category,
+      subcategory,
+      search,
+      page = 1,
+      limit = 10,
+      sortBy = "createdAt",
+      sortOrder = "desc",
+    } = req.query;
     const now = new Date();
 
     const query = {
-      vendorId: { $exists: true,$ne: null },
+      vendorId: { $exists: true, $ne: null },
     };
 
     const createFlexibleRegex = (input) => {
@@ -996,75 +1136,113 @@ exports.getProductsByCategory = async (req, res) => {
       query.$or = [{ name: regex }, { category: regex }, { tags: regex }];
     }
 
+    const pageNum = Math.max(parseInt(page, 10) || 1, 1);
+    const limitNum = Math.max(parseInt(limit, 10) || 20, 1);
+    const skip = (pageNum - 1) * limitNum;
+    const order = sortOrder === "asc" ? 1 : -1;
+
+    // Secondary sort (_id) lazmi lagayein taake pagination stable rahe
+    const sort =
+      sortBy === "_id" ? { _id: order } : { [sortBy]: order, _id: order };
+
     // 1. Fetch products
-    const products = await Product.find(query).select(
-      "name images price discountPrice tags category subcategory rating isAvailable isFavourite vendorId belongsTo chefId"
-    );
+    const products = await Product.find(query)
+      .select(
+        "name images price weight discountPrice tags category subcategory rating isAvailable isFavourite vendorId belongsTo chefId",
+      )
+      .sort(sort)
+      .skip(skip)
+      .limit(limitNum);
+    
+
+  const total = await Product.countDocuments(query);
+  const totalPages = Math.ceil(total / limitNum) || 1;
 
     const vendorIds = products.map((p) => p.vendorId).filter(Boolean);
 
-    // 2. Fetch Vendors & ALL Active Deals/Campaigns
+    // 2. Fetch Vendors & Active Deals/Campaigns (all_items + category)
     const [vendors, activeDeals, activeCampaigns] = await Promise.all([
       Vendor.find({ _id: { $in: vendorIds } }).select("_id businessName logo"),
 
       Deal.find({
         isActive: true,
-        appliesTo: "all_items",
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
-          { startDate: { $lte: now }, endDate: {$gte: now } },
-          { startDateTime: { $lte: now }, endDateTime: {$gte: now } },
+          { startDate: { $lte: now }, endDate: { $gte: now } },
+          { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
         ],
-      }).lean(),
+      })
+        .populate("applicableCategories", "name")
+        .lean(),
 
       Campaign.find({
         isActive: true,
-        appliesTo: "all_items",
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
-          { startDate: { $lte: now }, endDate: {$gte: now } },
-          { startDateTime: { $lte: now }, endDateTime: {$gte: now } },
+          { startDate: { $lte: now }, endDate: { $gte: now } },
+          { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
         ],
-      }).lean(),
+      })
+        .populate("applicableCategories", "name")
+        .lean(),
     ]);
 
     const activePromos = [...activeDeals, ...activeCampaigns];
     const vendorMap = new Map(vendors.map((r) => [r._id.toString(), r]));
 
     // 3. Map products with Universal Deal Calculations
-    const productsWithVendor = products.map((productDoc) => {
-      const product = productDoc.toObject();
-      const vendor = product.vendorId
-        ? vendorMap.get(product.vendorId.toString())
-        : null;
+    const productsWithVendor = await Promise.all(
+      products.map(async (productDoc) => {
+        const product = productDoc.toObject();
+        const vendor = product.vendorId
+          ? vendorMap.get(product.vendorId.toString())
+          : null;
 
-      const dealData = applyUniversalDealToProduct(product, activePromos);
+        const dealData = await applyUniversalDealToProduct(
+          product,
+          activePromos,
+        );
 
-      return {
-        _id: product._id,
-        name: product.name,
-        images: product.images || [],
-        price: product.price,
-        discountPrice: dealData.hasActiveDeal == true ? dealData.discountPrice : product.discountPrice || 0,
-        hasActiveDeal: dealData.hasActiveDeal,
-        dealAppliesTo: dealData.appliesTo,
-        tag: dealData.tag,
-        category: product.category,
-        subcategory: product.subcategory,
-        rating: product.rating,
-        isAvailable: product.isAvailable,
-        isFavourite: Boolean(product.isFavourite),
-        vendor: vendor
-          ? {
-              _id: vendor._id,
-              name: vendor.businessName,
-              logo: vendor.logo,
-            }
-          : null,
-      };
-    });
+        return {
+          _id: product._id,
+          name: product.name,
+          images: product.images || [],
+          weight: product.weight || "",
+          price: product.price,
+          discountPrice:
+            dealData.hasActiveDeal === true
+              ? dealData.discountPrice
+              : product.discountPrice || 0,
+          hasActiveDeal: dealData.hasActiveDeal,
+          dealAppliesTo: dealData.appliesTo,
+          tag: dealData.tag,
+          category: product.category,
+          subcategory: product.subcategory,
+          rating: product.rating,
+          isAvailable: product.isAvailable,
+          isFavourite: Boolean(product.isFavourite),
+          vendor: vendor
+            ? {
+                _id: vendor._id,
+                name: vendor.businessName,
+                logo: vendor.logo,
+              }
+            : null,
+        };
+      }),
+    );
 
     return res.status(200).json({
       success: true,
       count: productsWithVendor.length,
+      pagination: {
+        currentPage: pageNum,
+        limit: limitNum,
+        totalItems: total,
+        totalPages,
+        hasNextPage: pageNum < totalPages,
+        hasPrevPage: pageNum > 1,
+      },
       data: productsWithVendor,
     });
   } catch (err) {
@@ -1081,61 +1259,90 @@ exports.getProductsByCategory = async (req, res) => {
 // =====================================
 exports.getProductsByType = async (req, res) => {
   try {
-    const { type } = req.query;
+    const { 
+      type,
+      page = 1,
+      limit = 10,
+      sortBy = "createdAt",
+      sortOrder = "desc", 
+    } = req.query;
     const now = new Date();
 
     const query = {
-      vendorId: { $exists: true,$ne: null },
+      vendorId: { $exists: true, $ne: null },
     };
 
     if (type) query.type = type.toLowerCase();
+
+    const pageNum = Math.max(parseInt(page, 10) || 1, 1);
+    const limitNum = Math.max(parseInt(limit, 10) || 20, 1);
+    const skip = (pageNum - 1) * limitNum;
+    const order = sortOrder === "asc" ? 1 : -1;
+
+    // Secondary sort (_id) lazmi lagayein taake pagination stable rahe
+    const sort =
+      sortBy === "_id" ? { _id: order } : { [sortBy]: order, _id: order };
 
     // 1. Fetch products
     const products = await Product.find(query)
       .populate("vendorId", "businessName logo deliveryTime")
       .select(
-        "name images price discountPrice rating vendorId homeChefId belongsTo type isFavourite category"
-      );
+        "name images price weight discountPrice rating vendorId homeChefId belongsTo type isFavourite isAvailable category",
+      )
+      .sort(sort)
+      .skip(skip)
+      .limit(limitNum);
 
     // 2. Fetch ALL Active Deals & Campaigns
     const [activeDeals, activeCampaigns] = await Promise.all([
       Deal.find({
         isActive: true,
-        appliesTo: "all_items",
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
-          { startDate: { $lte: now }, endDate: {$gte: now } },
-          { startDateTime: { $lte: now }, endDateTime: {$gte: now } },
+          { startDate: { $lte: now }, endDate: { $gte: now } },
+          { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
         ],
-      }).lean(),
+      })
+        .populate("applicableCategories", "name")
+        .lean(),
 
       Campaign.find({
         isActive: true,
-        appliesTo: "all_items",
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
-          { startDate: { $lte: now }, endDate: {$gte: now } },
-          { startDateTime: { $lte: now }, endDateTime: {$gte: now } },
+          { startDate: { $lte: now }, endDate: { $gte: now } },
+          { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
         ],
-      }).lean(),
+      })
+        .populate("applicableCategories", "name")
+        .lean(),
     ]);
 
     const activePromos = [...activeDeals, ...activeCampaigns];
 
     // 3. Map through products
-    const formattedProducts = products
-      .map((productDoc) => {
+    const formattedProducts = await Promise.all(
+      products.map(async (productDoc) => {
         const product = productDoc.toObject();
         const seller = product.vendorId || product.homeChefId;
 
         if (!seller || !seller._id) return null;
 
-        const dealData = applyUniversalDealToProduct(product, activePromos);
+        const dealData = await applyUniversalDealToProduct(
+          product,
+          activePromos,
+        );
 
         return {
           _id: product._id,
           name: product.name,
           images: product.images || [],
+          weight: product.weight || "",
           price: product.price,
-          discountPrice: dealData.hasActiveDeal == true ? dealData.discountPrice : product.discountPrice || 0, 
+          discountPrice:
+            dealData.hasActiveDeal == true
+              ? dealData.discountPrice
+              : product.discountPrice || 0,
           hasActiveDeal: dealData.hasActiveDeal,
           tag: dealData.tag,
           rating: product.rating,
@@ -1148,12 +1355,20 @@ exports.getProductsByType = async (req, res) => {
             deliveryTime: seller.deliveryTime,
           },
         };
-      })
-      .filter(Boolean);
+      }),
+    ).filter(Boolean);
 
     return res.status(200).json({
       success: true,
       count: formattedProducts.length,
+      pagination: {
+        currentPage: pageNum,
+        limit: limitNum,
+        totalItems: total,
+        totalPages,
+        hasNextPage: pageNum < totalPages,
+        hasPrevPage: pageNum > 1,
+      },
       data: formattedProducts,
     });
   } catch (err) {
@@ -1282,10 +1497,10 @@ exports.getProductsByVendorCategories = async (req, res) => {
     }
 
     const products = await Product.find(query)
-      .select("name images price description category")
+      .select("name images weight price description category")
       .lean();
 
-       const vendorIds = products.map((p) => p.vendorId).filter(Boolean);
+    const vendorIds = products.map((p) => p.vendorId).filter(Boolean);
 
     // 2. Fetch Vendors & ALL Active Deals/Campaigns
     const [vendors, activeDeals, activeCampaigns] = await Promise.all([
@@ -1293,57 +1508,70 @@ exports.getProductsByVendorCategories = async (req, res) => {
 
       Deal.find({
         isActive: true,
-        appliesTo: "all_items",
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
-          { startDate: { $lte: now }, endDate: {$gte: now } },
-          { startDateTime: { $lte: now }, endDateTime: {$gte: now } },
+          { startDate: { $lte: now }, endDate: { $gte: now } },
+          { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
         ],
-      }).lean(),
+      })
+        .populate("applicableCategories", "name")
+        .lean(),
 
       Campaign.find({
         isActive: true,
-        appliesTo: "all_items",
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
-          { startDate: { $lte: now }, endDate: {$gte: now } },
-          { startDateTime: { $lte: now }, endDateTime: {$gte: now } },
+          { startDate: { $lte: now }, endDate: { $gte: now } },
+          { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
         ],
-      }).lean(),
+      })
+        .populate("applicableCategories", "name")
+        .lean(),
     ]);
 
     const activePromos = [...activeDeals, ...activeCampaigns];
     const vendorMap = new Map(vendors.map((r) => [r._id.toString(), r]));
 
     // 3. Map products with Universal Deal Calculations
-    const productsWithVendor = products.map((productDoc) => {
-      const product = productDoc.toObject();
-      const vendor = product.vendorId
-        ? vendorMap.get(product.vendorId.toString())
-        : null;
+    const productsWithVendor = await Promise.all(
+      products.map(async (productDoc) => {
+        const product = productDoc.toObject();
+        const vendor = product.vendorId
+          ? vendorMap.get(product.vendorId.toString())
+          : null;
 
-      const dealData = applyUniversalDealToProduct(product, activePromos);
+        const dealData = await applyUniversalDealToProduct(
+          product,
+          activePromos,
+        );
 
-      return {
-        _id: product._id,
-        name: product.name,
-        images: product.images || [],
-        price: product.price,
-        discountPrice: dealData.hasActiveDeal == true ? dealData.discountPrice : product.discountPrice || 0,
-        hasActiveDeal: dealData.hasActiveDeal,
-        tag: dealData.tag,
-        category: product.category,
-        subcategory: product.subcategory,
-        rating: product.rating,
-        isAvailable: product.isAvailable,
-        isFavourite: Boolean(product.isFavourite),
-        vendor: vendor
-          ? {
-              _id: vendor._id,
-              name: vendor.businessName,
-              logo: vendor.logo,
-            }
-          : null,
-      };
-    });
+        return {
+          _id: product._id,
+          name: product.name,
+          images: product.images || [],
+          price: product.price,
+          weight: product.weight || "",
+          discountPrice:
+            dealData.hasActiveDeal == true
+              ? dealData.discountPrice
+              : product.discountPrice || 0,
+          hasActiveDeal: dealData.hasActiveDeal,
+          tag: dealData.tag,
+          category: product.category,
+          subcategory: product.subcategory,
+          rating: product.rating,
+          isAvailable: product.isAvailable,
+          isFavourite: Boolean(product.isFavourite),
+          vendor: vendor
+            ? {
+                _id: vendor._id,
+                name: vendor.businessName,
+                logo: vendor.logo,
+              }
+            : null,
+        };
+      }),
+    );
 
     return res.status(200).json({
       success: true,
@@ -1507,13 +1735,12 @@ exports.getProductsByVendorSubcategories = async (req, res) => {
     }
 
     const products = await Product.find(query).select(
-      "name images price discountPrice description rating isAvailable subcategory category vendorId chefId",
+      "name images weight price discountPrice description rating isAvailable subcategory category vendorId chefId",
     );
 
+    const vendorIds = products.map((p) => p.vendorId).filter(Boolean);
 
-     const vendorIds = products.map((p) => p.vendorId).filter(Boolean);
-
-     const now = new Date();
+    const now = new Date();
 
     // 2. Fetch Vendors & ALL Active Deals/Campaigns
     const [vendors, activeDeals, activeCampaigns] = await Promise.all([
@@ -1521,57 +1748,70 @@ exports.getProductsByVendorSubcategories = async (req, res) => {
 
       Deal.find({
         isActive: true,
-        appliesTo: "all_items",
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
-          { startDate: { $lte: now }, endDate: {$gte: now } },
-          { startDateTime: { $lte: now }, endDateTime: {$gte: now } },
+          { startDate: { $lte: now }, endDate: { $gte: now } },
+          { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
         ],
-      }).lean(),
+      })
+        .populate("applicableCategories", "name")
+        .lean(),
 
       Campaign.find({
         isActive: true,
-        appliesTo: "all_items",
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
-          { startDate: { $lte: now }, endDate: {$gte: now } },
-          { startDateTime: { $lte: now }, endDateTime: {$gte: now } },
+          { startDate: { $lte: now }, endDate: { $gte: now } },
+          { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
         ],
-      }).lean(),
+      })
+        .populate("applicableCategories", "name")
+        .lean(),
     ]);
 
     const activePromos = [...activeDeals, ...activeCampaigns];
     const vendorMap = new Map(vendors.map((r) => [r._id.toString(), r]));
 
     // 3. Map products with Universal Deal Calculations
-    const productsWithVendor = products.map((productDoc) => {
-      const product = productDoc.toObject();
-      const vendor = product.vendorId
-        ? vendorMap.get(product.vendorId.toString())
-        : null;
+    const productsWithVendor = await Promise.all(
+      products.map(async (productDoc) => {
+        const product = productDoc.toObject();
+        const vendor = product.vendorId
+          ? vendorMap.get(product.vendorId.toString())
+          : null;
 
-      const dealData = applyUniversalDealToProduct(product, activePromos);
+        const dealData = await applyUniversalDealToProduct(
+          product,
+          activePromos,
+        );
 
-      return {
-        _id: product._id,
-        name: product.name,
-        images: product.images || [],
-        price: product.price,
-        discountPrice: dealData.hasActiveDeal == true ? dealData.discountPrice : product.discountPrice || 0,
-        hasActiveDeal: dealData.hasActiveDeal,
-        tag: dealData.tag,
-        category: product.category,
-        subcategory: product.subcategory,
-        rating: product.rating,
-        isAvailable: product.isAvailable,
-        isFavourite: Boolean(product.isFavourite),
-        vendor: vendor
-          ? {
-              _id: vendor._id,
-              name: vendor.businessName,
-              logo: vendor.logo,
-            }
-          : null,
-      };
-    });
+        return {
+          _id: product._id,
+          name: product.name,
+          images: product.images || [],
+          price: product.price,
+          weight: product.weight || "",
+          discountPrice:
+            dealData.hasActiveDeal == true
+              ? dealData.discountPrice
+              : product.discountPrice || 0,
+          hasActiveDeal: dealData.hasActiveDeal,
+          tag: dealData.tag,
+          category: product.category,
+          subcategory: product.subcategory,
+          rating: product.rating,
+          isAvailable: product.isAvailable,
+          isFavourite: Boolean(product.isFavourite),
+          vendor: vendor
+            ? {
+                _id: vendor._id,
+                name: vendor.businessName,
+                logo: vendor.logo,
+              }
+            : null,
+        };
+      }),
+    );
 
     return res.status(200).json({
       success: true,
@@ -1617,11 +1857,10 @@ exports.getProductsByVendorTypes = async (req, res) => {
     if (type.toLowerCase()) query.type = type.toLowerCase();
 
     const products = await Product.find({ vendorId, ...query }).select(
-      "name images price description",
+      "name images weight price description",
     );
 
-
-     const vendorIds = products.map((p) => p.vendorId).filter(Boolean);
+    const vendorIds = products.map((p) => p.vendorId).filter(Boolean);
 
     // 2. Fetch Vendors & ALL Active Deals/Campaigns
     const [vendors, activeDeals, activeCampaigns] = await Promise.all([
@@ -1629,62 +1868,74 @@ exports.getProductsByVendorTypes = async (req, res) => {
 
       Deal.find({
         isActive: true,
-        appliesTo: "all_items",
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
-          { startDate: { $lte: now }, endDate: {$gte: now } },
-          { startDateTime: { $lte: now }, endDateTime: {$gte: now } },
+          { startDate: { $lte: now }, endDate: { $gte: now } },
+          { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
         ],
-      }).lean(),
+      })
+        .populate("applicableCategories", "name")
+        .lean(),
 
       Campaign.find({
         isActive: true,
-        appliesTo: "all_items",
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
-          { startDate: { $lte: now }, endDate: {$gte: now } },
-          { startDateTime: { $lte: now }, endDateTime: {$gte: now } },
+          { startDate: { $lte: now }, endDate: { $gte: now } },
+          { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
         ],
-      }).lean(),
+      })
+        .populate("applicableCategories", "name")
+        .lean(),
     ]);
 
     const activePromos = [...activeDeals, ...activeCampaigns];
     const vendorMap = new Map(vendors.map((r) => [r._id.toString(), r]));
 
     // 3. Map products with Universal Deal Calculations
-    const productsWithVendor = products.map((productDoc) => {
-      const product = productDoc.toObject();
-      const vendor = product.vendorId
-        ? vendorMap.get(product.vendorId.toString())
-        : null;
+    const productsWithVendor = await Promise.all(
+      products.map(async (productDoc) => {
+        const product = productDoc.toObject();
+        const vendor = product.vendorId
+          ? vendorMap.get(product.vendorId.toString())
+          : null;
 
-      const dealData = applyUniversalDealToProduct(product, activePromos);
+        const dealData = await applyUniversalDealToProduct(
+          product,
+          activePromos,
+        );
 
-      return {
-        _id: product._id,
-        name: product.name,
-        images: product.images || [],
-        price: product.price,
-        discountPrice: dealData.hasActiveDeal == true ? dealData.discountPrice : product.discountPrice || 0,
-        hasActiveDeal: dealData.hasActiveDeal,
-        tag: dealData.tag,
-        category: product.category,
-        subcategory: product.subcategory,
-        rating: product.rating,
-        isAvailable: product.isAvailable,
-        isFavourite: Boolean(product.isFavourite),
-        vendor: vendor
-          ? {
-              _id: vendor._id,
-              name: vendor.businessName,
-              logo: vendor.logo,
-            }
-          : null,
-      };
-    });
+        return {
+          _id: product._id,
+          name: product.name,
+          images: product.images || [],
+          price: product.price,
+          weight: product.weight || "",
+          discountPrice:
+            dealData.hasActiveDeal == true
+              ? dealData.discountPrice
+              : product.discountPrice || 0,
+          hasActiveDeal: dealData.hasActiveDeal,
+          tag: dealData.tag,
+          category: product.category,
+          subcategory: product.subcategory,
+          rating: product.rating,
+          isAvailable: product.isAvailable,
+          isFavourite: Boolean(product.isFavourite),
+          vendor: vendor
+            ? {
+                _id: vendor._id,
+                name: vendor.businessName,
+                logo: vendor.logo,
+              }
+            : null,
+        };
+      }),
+    );
 
-    
     return res.status(200).json({
       success: true,
-     count: productsWithVendor.length,
+      count: productsWithVendor.length,
       products: productsWithVendor,
     });
   } catch (err) {
@@ -1726,7 +1977,7 @@ exports.getProductsByHomeChefTypes = async (req, res) => {
     if (type) query.type = type;
 
     const products = await Product.find({ homeChefId, ...query }).select(
-      "name images price description type",
+      "name images price weight description type",
     );
 
     return res.status(200).json({
@@ -1767,25 +2018,32 @@ exports.getProductById = async (req, res) => {
     const [activeDeals, activeCampaigns] = await Promise.all([
       Deal.find({
         isActive: true,
-        appliesTo: "all_items",
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
           { startDate: { $lte: now }, endDate: { $gte: now } },
           { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
         ],
-      }).lean(),
+      })
+        .populate("applicableCategories", "name")
+        .lean(),
 
       Campaign.find({
         isActive: true,
-        appliesTo: "all_items",
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
           { startDate: { $lte: now }, endDate: { $gte: now } },
           { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
         ],
-      }).lean(),
+      })
+        .populate("applicableCategories", "name")
+        .lean(),
     ]);
 
     const activePromos = [...activeDeals, ...activeCampaigns];
-    const dealData = applyUniversalDealToProduct(productDoc, activePromos);
+    const dealData = await applyUniversalDealToProduct(
+      productDoc,
+      activePromos,
+    );
 
     const formattedProduct = {
       _id: productDoc._id,
@@ -1796,16 +2054,19 @@ exports.getProductById = async (req, res) => {
       belongsTo: productDoc.belongsTo,
       images: productDoc.images || [],
       price: productDoc.price,
-      discountPrice: dealData.hasActiveDeal === true ? dealData.discountPrice : productDoc.discountPrice || 0,
+      discountPrice:
+        dealData.hasActiveDeal === true
+          ? dealData.discountPrice
+          : productDoc.discountPrice || 0,
       hasActiveDeal: dealData.hasActiveDeal,
       // tag: dealData.tag,
       tags: [
-  ...productDoc.tags,
-  {
-    icon: "",
-    tagName: dealData.tag
-  }
-],
+        ...productDoc.tags,
+        {
+          icon: "",
+          tagName: dealData.tag,
+        },
+      ],
       serving: productDoc.serving,
       isVeg: productDoc.isVeg,
       category: productDoc.category,
@@ -1839,15 +2100,15 @@ exports.getProductById = async (req, res) => {
   }
 };
 
-
-
 // =====================================
 // GET PRODUCT DETAILS (With variations & addOns)
 // =====================================
 exports.getProductDetails = async (req, res) => {
   try {
     const productDoc = await Product.findById(req.params.id)
-      .select("name images description rating price discountPrice addOns variations isAvailable belongsTo isFavourite vendorId")
+      .select(
+        "name images weight description rating price discountPrice addOns variations isAvailable belongsTo isFavourite vendorId",
+      )
       .populate("vendorId", "businessName logo status commissionRate")
       .lean();
 
@@ -1864,25 +2125,32 @@ exports.getProductDetails = async (req, res) => {
     const [activeDeals, activeCampaigns] = await Promise.all([
       Deal.find({
         isActive: true,
-        appliesTo: "all_items",
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
           { startDate: { $lte: now }, endDate: { $gte: now } },
           { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
         ],
-      }).lean(),
+      })
+        .populate("applicableCategories", "name")
+        .lean(),
 
       Campaign.find({
         isActive: true,
-        appliesTo: "all_items",
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
           { startDate: { $lte: now }, endDate: { $gte: now } },
           { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
         ],
-      }).lean(),
+      })
+        .populate("applicableCategories", "name")
+        .lean(),
     ]);
 
     const activePromos = [...activeDeals, ...activeCampaigns];
-    const dealData = applyUniversalDealToProduct(productDoc, activePromos);
+    const dealData = await applyUniversalDealToProduct(
+      productDoc,
+      activePromos,
+    );
 
     const formattedProduct = {
       _id: productDoc._id,
@@ -1890,22 +2158,25 @@ exports.getProductDetails = async (req, res) => {
       description: productDoc.description || "",
       images: productDoc.images || [],
       price: productDoc.price,
-      discountPrice: dealData.hasActiveDeal === true ? dealData.discountPrice : productDoc.discountPrice || 0,
+      discountPrice:
+        dealData.hasActiveDeal === true
+          ? dealData.discountPrice
+          : productDoc.discountPrice || 0,
       hasActiveDeal: dealData.hasActiveDeal,
       tag: dealData.tag,
-//       tags: [
-//   ...productDoc.tags,
-//   {
-//     icon: "",
-//     tagName: dealData.tag
-//   }
-// ],
+      //       tags: [
+      //   ...productDoc.tags,
+      //   {
+      //     icon: "",
+      //     tagName: dealData.tag
+      //   }
+      // ],
       category: productDoc.category,
       subcategory: productDoc.subcategory,
       rating: productDoc.rating,
       isAvailable: productDoc.isAvailable,
       isFavourite: Boolean(productDoc.isFavourite),
-      addOns: productDoc.addOns || [],       // Required for Product Details screen
+      addOns: productDoc.addOns || [], // Required for Product Details screen
       variations: productDoc.variations || [], // Required for Product Details screen
       vendor: productDoc.vendorId
         ? {
@@ -2091,19 +2362,45 @@ exports.updateProduct = async (req, res) => {
 // =====================================
 exports.toggleAvailability = async (req, res) => {
   try {
-    const { isAvailable } = req.body;
-
-    const product = await Product.findByIdAndUpdate(
-      req.params.id,
-      { isAvailable: !!isAvailable },
-      { new: true },
-    );
+    // 1. Pehle product fetch karein taake current status mil sake
+    const product = await Product.findById(req.params.id);
 
     if (!product) {
       return res.status(404).json({
         success: false,
         message: "Product not found",
       });
+    }
+
+    // 2. Agar body mein isAvailable bheja gaya hai to wo use karein, warna current value ko toggle karein
+    const hasExplicitValue =
+      req.body && typeof req.body.isAvailable !== "undefined";
+
+    product.isAvailable = hasExplicitValue
+      ? Boolean(req.body.isAvailable)
+      : !product.isAvailable;
+
+    await product.save();
+
+    console.log("Product availability updated:", product);
+
+    // 3. Firestore sync
+    try {
+      const db = getFirestore();
+      await db
+        .collection("products")
+        .doc(req.params.id.toString())
+        .set(
+          {
+            productId: req.params.id.toString(),
+            isAvailable: Boolean(product.isAvailable),
+            updatedAt: new Date().toISOString(),
+          },
+          { merge: true },
+        );
+      console.log("Saved in firestore successfully");
+    } catch (fbErr) {
+      console.error("Firebase Sync Warning:", fbErr.message);
     }
 
     return res.status(200).json({
@@ -2153,13 +2450,14 @@ exports.deleteProduct = async (req, res) => {
 exports.getPreviouslyOrderedItems = async (req, res) => {
   try {
     const userId = req.user._id || req.user.id;
+    const now = new Date();
 
-    // 1. Find completed/delivered orders for the logged-in user
+    // 1. Find completed/delivered orders for the logged-in user (latest first)
     const orders = await Order.find({
       userId,
       status: { $in: ["completed", "delivered"] },
     })
-      .select("items")
+      .select("_id items createdAt")
       .sort({ createdAt: -1 });
 
     if (!orders || orders.length === 0) {
@@ -2170,40 +2468,68 @@ exports.getPreviouslyOrderedItems = async (req, res) => {
       });
     }
 
-    // 2. Extract unique Product IDs ordered by the user
-    const productIdsSet = new Set();
+    // 2. Map each unique productId to its most recent orderId
+    const productToOrderMap = new Map();
     orders.forEach((order) => {
       order.items?.forEach((item) => {
         if (item.productId) {
-          productIdsSet.add(item.productId.toString());
+          const key = item.productId.toString();
+          if (!productToOrderMap.has(key)) {
+            productToOrderMap.set(key, order._id);
+          }
         }
       });
     });
 
-    const uniqueProductIds = Array.from(productIdsSet);
+    const uniqueProductIds = Array.from(productToOrderMap.keys());
 
-    // 3. Fetch product details with strict vendorId existence check
-    const items = await Product.find({
-      _id: { $in: uniqueProductIds },
-      isAvailable: true,
-      vendorId: { $exists: true, $ne: null }, // 💡 Only fetch items with valid vendorId
-    })
-      .populate("vendorId", "businessName logo rating offer")
-      .select("name image images price rating isFavourite vendorId"); // 💡 Included 'images' and 'isFavourite'
+    // 3. Fetch matching Products, Deals, and Campaigns
+    const [products, deals, campaigns] = await Promise.all([
+      Product.find({ _id: { $in: uniqueProductIds }, isAvailable: true })
+        .populate("vendorId", "businessName logo rating offer")
+        .select("name image images weight price rating isFavourite vendorId"),
+      Deal.find({
+        _id: { $in: uniqueProductIds },
+        endDate: { $gte: now },
+      }).populate("vendorId", "businessName logo rating offer"),
+      Campaign.find({
+        _id: { $in: uniqueProductIds },
+        endDate: { $gte: now },
+      }).populate("vendorId", "businessName logo rating offer"),
+    ]);
 
-    // 4. Format and filter items to ensure valid vendor object
+    const items = [...products, ...deals, ...campaigns];
+
+    // 4. Format items with orderId included
     const formattedItems = items
       .map((product) => {
         const vendor = product.vendorId;
-
-        // Skip product if vendor was deleted or unpopulated
         if (!vendor || !vendor._id) return null;
 
+        const productKey = product._id.toString();
+        const latestOrderId = productToOrderMap.get(productKey) || null;
+
         return {
-          _id: product._id,
-          productName: product.name,
-          productImage: product.images?.[0] || product.image || "",
-          price: product.price,
+          _id: latestOrderId,
+          // orderId: latestOrderId,
+          productId: product._id.toString(),
+          productName:
+            product.name ||
+            product.dealName ||
+            product.campaignName ||
+            "Unnamed Product",
+          type:
+            product.type || product.dealType || product.campaignType || null,
+          productImage:
+            product.images?.[0] ||
+            product.image ||
+            product.dealBanner ||
+            product.campaignBanner ||
+            "",
+          price: product.price || product.offerDetails?.dealPrice || 0,
+          discountPrice:
+            product.discountPrice || product.offerDetails?.dealPrice || null,
+          originalPrice: product.offerDetails?.originalPrice || null,
           isFavourite: Boolean(product.isFavourite),
           rating: product.rating?.average || product.rating || 0,
           vendor: {
@@ -2215,7 +2541,7 @@ exports.getPreviouslyOrderedItems = async (req, res) => {
           },
         };
       })
-      .filter(Boolean); // Drop null entries
+      .filter(Boolean);
 
     return res.status(200).json({
       success: true,
@@ -2312,6 +2638,7 @@ exports.getPreviouslyOrderedItemsByCategory = async (req, res) => {
             ? product.images[0]
             : product.image || "",
         price: product.price,
+        weight: product.weight || "",
         discountPrice: product.discountPrice || null,
         isFavourite: product.isFavourite || false,
         rating: product.rating || { average: 0, count: 0 },

@@ -37,6 +37,8 @@ const {
   vendorSocialLogin,
   deleteAccount,
   toggleAvailability,
+  firebaseToken,
+  updateFcmToken,
 } = require("../controllers/vendorController");
 const { saveFcmToken } = require("../controllers/vendorController");
 const upload = require("../middleware/upload");
@@ -97,6 +99,7 @@ router.post("/login", login);
 router.post("/social-login", vendorSocialLogin);
 router.post("/google-login", googleLogin);
 // router.post("/facebook-login", facebookLogin);
+router.get("/firebase-token", auth,  firebaseToken);
 
 router.post("/send-otp", sendOTP);
 router.post("/verify-otp", verifyOTP);
@@ -106,6 +109,7 @@ router.post("/forgot-password", forgotPassword);
  router.delete("/delete-account", auth, deleteAccount);
 
 router.post("/save-fcm-token", auth, saveFcmToken);
+router.post("/update-fcm-token", auth, updateFcmToken);
 router.put(
   "/complete-profile",
   upload.diskUpload.fields([
@@ -125,9 +129,15 @@ router.put(
 
 router.put(
   "/vendor-profile/update",
-  upload.diskUpload.fields([
+ upload.diskUpload.fields([
     { name: "logo", maxCount: 1 },
     { name: "coverImage", maxCount: 1 },
+    { name: "profilePicture", maxCount: 1 },
+    { name: "cnicFrontPicture", maxCount: 1 },
+    { name: "cnicBackPicture", maxCount: 1 },
+    { name: "incorporationCertificate", maxCount: 1 },
+    { name: "foodSafetyLicense", maxCount: 1 },
+    { name: "ntnCertificate", maxCount: 1 },
   ]),
   auth,
   updateVendorProfile,
@@ -137,6 +147,12 @@ router.put(
   upload.diskUpload.fields([
     { name: "logo", maxCount: 1 },
     { name: "coverImage", maxCount: 1 },
+    { name: "profilePicture", maxCount: 1 },
+    { name: "cnicFrontPicture", maxCount: 1 },
+    { name: "cnicBackPicture", maxCount: 1 },
+    { name: "incorporationCertificate", maxCount: 1 },
+    { name: "foodSafetyLicense", maxCount: 1 },
+    { name: "ntnCertificate", maxCount: 1 },
   ]),
   auth,
   updateVendor,

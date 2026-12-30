@@ -121,29 +121,35 @@ exports.createCampaign = async (req, res) => {
         }))
       : [];
 
-       let sanitizedFreeItemId = null;
-  if (rawOfferDetails.freeItemId) {
-    const fItem = rawOfferDetails.freeItemId;
-    sanitizedFreeItemId = {
-      product: fItem.product || fItem.productId || (typeof fItem === "string" ? fItem : null),
-      customItemName: fItem.customItemName || "",
-      quantity: Number(fItem.quantity) || 1,
-      allowedVariations: Array.isArray(fItem.allowedVariations)
-        ? fItem.allowedVariations.map((v) => ({
-            title: v.title || "",
-            selectedOption: v.selectedOption || v.name || "",
-            price: Number(v.price) || 0,
-          }))
-        : [],
-      allowedAddOns: Array.isArray(fItem.allowedAddOns)
-        ? fItem.allowedAddOns.map((a) => ({
-            name: a.name || "",
-            price: Number(a.price) || 0,
-            isMandatory: a.isMandatory !== undefined ? String(a.isMandatory) === "true" : false,
-          }))
-        : [],
-    };
-  }
+    let sanitizedFreeItemId = null;
+    if (rawOfferDetails.freeItemId) {
+      const fItem = rawOfferDetails.freeItemId;
+      sanitizedFreeItemId = {
+        product:
+          fItem.product ||
+          fItem.productId ||
+          (typeof fItem === "string" ? fItem : null),
+        customItemName: fItem.customItemName || "",
+        quantity: Number(fItem.quantity) || 1,
+        allowedVariations: Array.isArray(fItem.allowedVariations)
+          ? fItem.allowedVariations.map((v) => ({
+              title: v.title || "",
+              selectedOption: v.selectedOption || v.name || "",
+              price: Number(v.price) || 0,
+            }))
+          : [],
+        allowedAddOns: Array.isArray(fItem.allowedAddOns)
+          ? fItem.allowedAddOns.map((a) => ({
+              name: a.name || "",
+              price: Number(a.price) || 0,
+              isMandatory:
+                a.isMandatory !== undefined
+                  ? String(a.isMandatory) === "true"
+                  : false,
+            }))
+          : [],
+      };
+    }
 
     const formattedOfferDetails = {
       ...rawOfferDetails,
@@ -282,7 +288,7 @@ exports.updateCampaign = async (req, res) => {
         }));
       }
 
-      // Sanitize freeItemId 
+      // Sanitize freeItemId
       if (incomingOfferDetails.freeItemId !== undefined) {
         const fItem = incomingOfferDetails.freeItemId;
         if (fItem && typeof fItem === "object") {
@@ -301,7 +307,10 @@ exports.updateCampaign = async (req, res) => {
               ? fItem.allowedAddOns.map((a) => ({
                   name: a.name || "",
                   price: Number(a.price) || 0,
-                  isMandatory: a.isMandatory !== undefined ? String(a.isMandatory) === "true" : false,
+                  isMandatory:
+                    a.isMandatory !== undefined
+                      ? String(a.isMandatory) === "true"
+                      : false,
                 }))
               : [],
           };
@@ -325,7 +334,7 @@ exports.updateCampaign = async (req, res) => {
     }
 
     if (req.body.applicableCategories !== undefined) {
-      campaign.applicableCategories = parseObjectIdArray(
+      campaign.applicableCategories = parseJsonField(
         req.body.applicableCategories,
       );
     }
@@ -336,8 +345,8 @@ exports.updateCampaign = async (req, res) => {
     // }
     // 2. Update applicableProducts
     if (req.body.applicableProducts !== undefined) {
-      const parsedProducts = safeJsonParse(req.body.applicableProducts, []);
-      deal.applicableProducts = Array.isArray(parsedProducts)
+      const parsedProducts = parseJsonField(req.body.applicableProducts, []);
+      campaign.applicableProducts = Array.isArray(parsedProducts)
         ? parsedProducts.map((item) => ({
             product: item.product || item.productId || item,
             customItemName: item.customItemName || "",
@@ -353,7 +362,10 @@ exports.updateCampaign = async (req, res) => {
               ? item.allowedAddOns.map((a) => ({
                   name: a.name || "",
                   price: Number(a.price) || 0,
-                  isMandatory: a.isMandatory !== undefined ? String(a.isMandatory) === "true" : false,
+                  isMandatory:
+                    a.isMandatory !== undefined
+                      ? String(a.isMandatory) === "true"
+                      : false,
                 }))
               : [],
           }))
@@ -418,8 +430,31 @@ exports.updateCampaign = async (req, res) => {
       campaign.perCustomerLimit = req.body.perCustomerLimit
         ? Number(req.body.perCustomerLimit)
         : null;
-    if (req.body.isActive !== undefined)
-      campaign.isActive = String(req.body.isActive) === "true";
+    if (req.body.isActive !== undefined) {
+      if(req.body.startDate && req.body.endDate) {
+        console.log("Checking campaign active status based on dates and times...", req.body.startDate, req.body.endDate, req.body.startTime, req.body.endTime);
+        const now = new Date();
+        const startDate = new Date(req.body.startDate);
+        const endDate = new Date(req.body.endDate);
+        const startTime = req.body.startTime ? new Date(`1970-01-01T${req.body.startTime}Z`) : null;
+        const endTime = req.body.endTime ? new Date(`1970-01-01T${req.body.endTime}Z`) : null;
+        if (startDate <= now && now <= endDate) {
+          if (startTime && endTime) {
+            console.log("Campaign is within the active time range.");
+            campaign.isActive = String(req.body.isActive) === "true";
+          }
+          else {
+            console.log("Campaign is not within the active time range.");
+            campaign.isActive = false;
+          }
+        }
+
+        else {
+          console.log("Campaign is not within the active date range.");
+          campaign.isActive = false;
+        }
+      }
+    }
 
     await campaign.save();
 
@@ -443,12 +478,13 @@ exports.getAllCampaigns = async (req, res) => {
       campaignType,
       branchId,
       includeExpired,
+      category,
       page = 1,
       limit = 20,
     } = req.query;
 
     const query = {};
-     const now = new Date();
+    const now = new Date();
 
     // 1. Filter out expired deals by default (unless includeExpired=true is passed)
     if (includeExpired !== "true") {
@@ -518,7 +554,13 @@ exports.getAllCampaigns = async (req, res) => {
 // Get Campaigns By Vendor (With Search, Filtering & Pagination)
 exports.getCampaignsByVendor = async (req, res) => {
   try {
-    const vendorId = req.user?.id || req.user?._id || req.params?.vendorId;
+    let vendorId;
+
+    if (req.params?.vendorId) {
+      vendorId = req.params?.vendorId;
+    } else {
+      vendorId = req.user?.id || req.user?._id || req.params?.vendorId;
+    }
 
     if (!vendorId) {
       return res.status(400).json({

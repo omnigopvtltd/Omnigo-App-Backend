@@ -49,6 +49,8 @@ const vendorSchema = new mongoose.Schema(
       default: "",
     },
 
+    firebaseToken: { type: String, default: "" },
+
     // =====================================================
     // OWNER INFORMATION
     // =====================================================
@@ -75,7 +77,7 @@ const vendorSchema = new mongoose.Schema(
     cnicNumber: {
       type: String,
       // required: true,
-      unique: true,
+      // unique: true,
       trim: true,
     },
 

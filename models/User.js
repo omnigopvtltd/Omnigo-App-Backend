@@ -16,6 +16,7 @@ const userSchema = new mongoose.Schema(
 
     password: { type: String, default: null },
     fcmToken: { type: String, default: "" },
+    firebaseToken: { type: String, default: "" },
     phone: {
       type: String,
       sparse: true,
@@ -65,8 +66,14 @@ const userSchema = new mongoose.Schema(
         zipCode: { type: String },
         country: { type: String },
         coordinates: {
-          type: [Number], // [longitude, latitude]
-          default: [0, 0],
+          lat: {
+            type: Number,
+            default: null,
+          },
+          lng: {
+            type: Number,
+            default: null,
+          },
         },
         isDefault: { type: Boolean, default: false },
         isSave: { type: Boolean, default: false },
@@ -86,6 +93,7 @@ const userSchema = new mongoose.Schema(
     appFeedbackCount: { type: Number, default: 0 }, // Kitne orders se count track ho raha hai
     appFeedbackSkipCount: { type: Number, default: 0 }, // Skip tracking (Max 3)
     hasSubmittedAppFeedback: { type: Boolean, default: false }, // Final feedback de chuka hai ya nahi
+    hasAddress: { type: Boolean, default: false }, // Final feedback de chuka hai ya nahi
 
     // RIDER PROFILE & LIVE TRACKING
     riderProfile: {
@@ -122,6 +130,10 @@ const userSchema = new mongoose.Schema(
 
       vehiclePlate: { type: String, default: "" },
       vehicleModel: { type: String, default: "" },
+      drivingLicenseNumber: { type: String, default: "" },
+      drivingLicensePicture: { type: String, default: null },
+      vehicleEngineSize: { type: String, default: "" },
+      vehiclePicture: { type: String, default: null },
 
       // Verification
       verificationSelfie: {
@@ -167,7 +179,7 @@ const userSchema = new mongoose.Schema(
         count: { type: Number, default: 0 },
       },
 
-      riderCanceledOrder: [
+      riderCancelledOrder: [
         {
           type: mongoose.Schema.Types.ObjectId,
           ref: "Order",
