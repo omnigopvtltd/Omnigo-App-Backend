@@ -127,6 +127,45 @@ const applyUniversalDealToProduct = (productObj, activePromos = []) => {
 };
 
 
+// Helper: Validate category-subcategory relationship against FoodCategories
+const validateCategorySubcategory = async (categoryName, subcategoryName) => {
+  const trimmedSub = (subcategoryName || "").trim();
+  if (!trimmedSub) return { valid: true };
+
+  const trimmedCat = (categoryName || "").trim();
+  if (!trimmedCat) {
+    return { valid: false, message: "Category is required when subcategory is specified" };
+  }
+
+  const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const catDoc = await FoodCategories.findOne({
+    $or: [
+      { categoryName: { $regex: new RegExp(`^${escapeRegex(trimmedCat)}$`, "i") } },
+      { categorySlug: trimmedCat.toLowerCase() },
+    ],
+  }).lean();
+
+  if (!catDoc) {
+    return { valid: false, message: `Selected category "${trimmedCat}" does not exist` };
+  }
+
+  const subs = catDoc.subCategories || [];
+  const subMatches = subs.some(
+    (s) =>
+      (s.name && s.name.trim().toLowerCase() === trimmedSub.toLowerCase()) ||
+      (s.slug && s.slug.trim().toLowerCase() === trimmedSub.toLowerCase()),
+  );
+
+  if (!subMatches) {
+    return {
+      valid: false,
+      message: `Subcategory "${trimmedSub}" does not belong to category "${catDoc.categoryName}"`,
+    };
+  }
+
+  return { valid: true };
+};
+
 exports.createProduct = async (req, res) => {
   try {
     const {
@@ -181,6 +220,14 @@ exports.createProduct = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: "Category is required",
+      });
+    }
+
+    const catSubValidation = await validateCategorySubcategory(category, subcategory);
+    if (!catSubValidation.valid) {
+      return res.status(400).json({
+        success: false,
+        message: catSubValidation.message,
       });
     }
 
@@ -408,6 +455,7 @@ exports.getAllProducts = async (req, res) => {
       vendorId,
       category,
       subcategory,
+      businessType,
       status,
       type,
       isAvailable,
@@ -419,21 +467,40 @@ exports.getAllProducts = async (req, res) => {
     } = req.query;
 
     const query = {};
+    const escapeRx = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
     // Filters
     if (vendorId) query.vendorId = vendorId;
-    if (category) query.category = category;
-    if (subcategory) query.subcategory = subcategory;
+    if (businessType && businessType !== "all") query.belongsTo = businessType;
+    if (category && category !== "all") {
+      const normalized = category.trim();
+      const spaced = normalized.replace(/-/g, " ");
+      query.category = {
+        $regex: new RegExp(`^(${escapeRx(normalized)}|${escapeRx(spaced)})$`, "i"),
+      };
+    }
+    if (subcategory && subcategory !== "all") {
+      const normalizedSub = subcategory.trim();
+      const spacedSub = normalizedSub.replace(/-/g, " ");
+      query.subcategory = {
+        $regex: new RegExp(`^(${escapeRx(normalizedSub)}|${escapeRx(spacedSub)})$`, "i"),
+      };
+    }
     if (type) query.type = type;
     if (status && status !== "all") query.status = status;
 
-    if (isAvailable !== undefined) {
+    if (isAvailable !== undefined && isAvailable !== "") {
       query.isAvailable = isAvailable === "true" || isAvailable === true;
     }
 
-    if (search) {
-      const regex = new RegExp(search, "i");
-      query.$or = [{ name: regex }, { category: regex }, { tags: regex }];
+    if (search && search.trim() !== "") {
+      const regex = new RegExp(search.trim(), "i");
+      query.$or = [
+        { name: regex },
+        { category: regex },
+        { subcategory: regex },
+        { "tags.tagName": regex },
+      ];
     }
 
     const pageNum = Math.max(parseInt(page, 10) || 1, 1);
@@ -444,7 +511,7 @@ exports.getAllProducts = async (req, res) => {
     // 1. Fetch Products
     const [products, total] = await Promise.all([
       Product.find(query)
-        .populate("vendorId", "name logo status address phone storeType")
+        .populate("vendorId", "businessName name logo status address phone businessType")
         .sort(sort)
         .skip(skip)
         .limit(limitNum)
@@ -488,11 +555,18 @@ exports.getAllProducts = async (req, res) => {
           return true;
         }
 
-        // C. Store-wide / All Items Match
+        // C. Store-wide / All Items Match (supports single, multiple, or all vendors)
         if (deal.appliesTo === "all_items") {
+          if (deal.vendorScope === "all") return true;
+          const prodVendorId = (product.vendorId?._id || product.vendorId)?.toString();
+          if (deal.vendorScope === "multiple") {
+            return (
+              Array.isArray(deal.vendorIds) &&
+              deal.vendorIds.some((vId) => vId.toString() === prodVendorId)
+            );
+          }
           if (deal.vendorId) {
-            const prodVendorId = product.vendorId?._id || product.vendorId;
-            return prodVendorId?.toString() === deal.vendorId.toString();
+            return prodVendorId === deal.vendorId.toString();
           }
           return true;
         }
@@ -1937,6 +2011,19 @@ exports.updateProduct = async (req, res) => {
     if (req.body.category !== undefined) product.category = req.body.category;
     if (req.body.subcategory !== undefined)
       product.subcategory = req.body.subcategory;
+
+    if (req.body.category !== undefined || req.body.subcategory !== undefined) {
+      const catSubValidation = await validateCategorySubcategory(
+        product.category,
+        product.subcategory,
+      );
+      if (!catSubValidation.valid) {
+        return res.status(400).json({
+          success: false,
+          message: catSubValidation.message,
+        });
+      }
+    }
     if (req.body.price !== undefined) product.price = Number(req.body.price);
     if (req.body.discountPrice !== undefined) {
       product.discountPrice =

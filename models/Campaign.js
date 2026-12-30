@@ -2,11 +2,22 @@ const mongoose = require("mongoose");
 
 const campaignSchema = new mongoose.Schema(
   {
+    vendorScope: {
+      type: String,
+      enum: ["single", "multiple", "all"],
+      default: "single",
+    },
     vendorId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Vendor",
-      required: true,
+      default: null,
     },
+    vendorIds: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "Vendor",
+      },
+    ],
     branchId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "VendorBranch",
@@ -203,6 +214,11 @@ const campaignSchema = new mongoose.Schema(
 
     // Asset & Status
     campaignBanner: { type: String, default: "" },
+    placement: {
+      type: String,
+      enum: ["home_banner", "deals_section", "category_listing", "product_listing"],
+      default: "home_banner",
+    },
     isActive: { type: Boolean, default: true },
     isFavourite: { type: Boolean, default: true },
     likes: [

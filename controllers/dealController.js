@@ -413,7 +413,28 @@ const parseObjectIdArray = (val) => {
 // ================= CREATE DEAL =================
 exports.createDeal = async (req, res) => {
   try {
-    const vendorId = req.vendor?._id || req.user?._id || req.body.vendorId;
+    const parsedVendorIds = parseObjectIdArray(req.body.vendorIds);
+    const rawVendorId = req.vendor?._id || req.body.vendorId || null;
+    const vendorScope =
+      req.body.vendorScope ||
+      (parsedVendorIds.length > 0 ? "multiple" : rawVendorId ? "single" : "all");
+
+    const vendorId = vendorScope === "single" ? rawVendorId : null;
+    const vendorIds = vendorScope === "multiple" ? parsedVendorIds : [];
+
+    if (vendorScope === "single" && !vendorId) {
+      return res.status(400).json({
+        success: false,
+        message: "vendorId is required when vendorScope is 'single'.",
+      });
+    }
+    if (vendorScope === "multiple" && vendorIds.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "At least one vendor must be selected when vendorScope is 'multiple'.",
+      });
+    }
+
     const { dealName, dealType, startDate, endDate } = req.body;
 
     if (!dealName || !dealType || !startDate || !endDate) {
@@ -527,11 +548,14 @@ exports.createDeal = async (req, res) => {
 
     const dealData = {
       ...req.body,
+      vendorScope,
       vendorId,
+      vendorIds,
       branchId: req.body.branchId || null,
       dealName,
       dealType: dealType.toLowerCase(),
       dealBanner: bannerImage || req.body.dealBanner || "",
+      placement: req.body.placement || "deals_section",
       offerDetails: formattedOfferDetails,
       applicableCategories: parseObjectIdArray(req.body.applicableCategories),
       applicableProducts: sanitizedApplicableProducts,
@@ -671,6 +695,7 @@ exports.getAllDeals = async (req, res) => {
     const [deals, total] = await Promise.all([
       Deal.find(query)
         .populate("vendorId", "businessName logo rating")
+        .populate("vendorIds", "businessName logo rating")
         .populate(
           "branchId",
           "branchName address area city phone isOpen isActive",
@@ -961,9 +986,27 @@ exports.updateDeal = async (req, res) => {
       deal.eligibleCustomers = typeof parsedCustomers === "string" ? parsedCustomers : "all";
     }
 
-    // 3. Primitive Fields
+    // 3. Primitive & Vendor Scope Fields
+    if (req.body.vendorScope !== undefined) {
+      deal.vendorScope = req.body.vendorScope;
+    }
+    if (deal.vendorScope === "all") {
+      deal.vendorId = null;
+      deal.vendorIds = [];
+    } else if (deal.vendorScope === "multiple") {
+      deal.vendorId = null;
+      if (req.body.vendorIds !== undefined) {
+        deal.vendorIds = parseObjectIdArray(req.body.vendorIds);
+      }
+    } else {
+      deal.vendorIds = [];
+      if (req.body.vendorId !== undefined) {
+        deal.vendorId = req.body.vendorId || null;
+      }
+    }
+
     const simpleFields = [
-      "dealName", "dealType", "branchId", "description", "appliesTo",
+      "dealName", "dealType", "branchId", "description", "appliesTo", "placement",
       "startDate", "endDate", "startTime", "endTime",
       "minOrderAmount", "maxDiscountAmount", "usageLimit", "perCustomerLimit", "isActive",
     ];

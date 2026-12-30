@@ -12,31 +12,71 @@ const emitSocketEvent = (req, event, payload) => {
 
 exports.getAllCategories = async (req, res) => {
   try {
-    const { categorySlug } = req.query;
+    const { categorySlug, status, search, page, limit } = req.query;
 
     const query = {};
 
     if (categorySlug === "grocery") {
       query.categorySlug = { $in: ["grocery", "pharmacy", "stationary"] };
-    } 
-    else if (categorySlug) {
+    } else if (categorySlug) {
       query.categorySlug = categorySlug;
     }
 
-    const categories = await FoodCategory.find(query).sort({
-      sortOrder: 1,
-      createdAt: -1,
-    });
+    if (status && status !== "all") {
+      if (status === "featured") {
+        query.isFeatured = true;
+      } else {
+        query.status = status;
+      }
+    }
 
-    return res.status(200).json({ 
-      success: true, 
+    if (search && search.trim() !== "") {
+      const regex = new RegExp(search.trim(), "i");
+      query.$or = [
+        { categoryName: regex },
+        { categorySlug: regex },
+        { description: regex },
+        { "subCategories.name": regex },
+      ];
+    }
+
+    const sort = { sortOrder: 1, createdAt: -1 };
+    const shouldPaginate = page !== undefined || limit !== undefined;
+
+    if (shouldPaginate) {
+      const pageNum = Math.max(parseInt(page, 10) || 1, 1);
+      const limitNum = Math.max(parseInt(limit, 10) || 10, 1);
+      const skip = (pageNum - 1) * limitNum;
+
+      const [categories, total] = await Promise.all([
+        FoodCategory.find(query).sort(sort).skip(skip).limit(limitNum),
+        FoodCategory.countDocuments(query),
+      ]);
+
+      return res.status(200).json({
+        success: true,
+        count: categories.length,
+        total,
+        page: pageNum,
+        totalPages: Math.ceil(total / limitNum) || 1,
+        data: categories,
+      });
+    }
+
+    const categories = await FoodCategory.find(query).sort(sort);
+
+    return res.status(200).json({
+      success: true,
       count: categories.length,
-      data: categories 
+      total: categories.length,
+      page: 1,
+      totalPages: 1,
+      data: categories,
     });
   } catch (error) {
-    return res.status(500).json({ 
-      success: false, 
-      message: error.message 
+    return res.status(500).json({
+      success: false,
+      message: error.message,
     });
   }
 };
@@ -100,9 +140,31 @@ exports.getCategoryById = async (req, res) => {
   }
 };
 
+const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 exports.createCategory = async (req, res) => {
   try {
-    const category = new FoodCategory(req.body);
+    const rawName = (req.body.categoryName || "").trim();
+    if (!rawName) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Category name is required" });
+    }
+
+    const duplicate = await FoodCategory.findOne({
+      categoryName: { $regex: new RegExp(`^${escapeRegex(rawName)}$`, "i") },
+    });
+    if (duplicate) {
+      return res.status(409).json({
+        success: false,
+        message: `Category "${rawName}" already exists`,
+      });
+    }
+
+    const category = new FoodCategory({
+      ...req.body,
+      categoryName: rawName,
+    });
     await category.save();
     emitSocketEvent(req, "category:created", category);
     res.status(201).json({ success: true, data: category });
@@ -118,6 +180,26 @@ exports.updateCategory = async (req, res) => {
       return res
         .status(404)
         .json({ success: false, message: "Category not found" });
+
+    if (req.body.categoryName !== undefined) {
+      const rawName = String(req.body.categoryName).trim();
+      if (!rawName) {
+        return res
+          .status(400)
+          .json({ success: false, message: "Category name cannot be empty" });
+      }
+      const duplicate = await FoodCategory.findOne({
+        _id: { $ne: req.params.id },
+        categoryName: { $regex: new RegExp(`^${escapeRegex(rawName)}$`, "i") },
+      });
+      if (duplicate) {
+        return res.status(409).json({
+          success: false,
+          message: `Category "${rawName}" already exists`,
+        });
+      }
+      req.body.categoryName = rawName;
+    }
 
     Object.assign(category, req.body);
     await category.save();
