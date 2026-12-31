@@ -20,7 +20,7 @@ const {
 const upload = require("../middleware/upload");
 
 // Category Routes
-router.get("/", getAllCategories);
+router.get("/", auth, getAllCategories);
 router.post(
   "/create",
   upload.memoryUpload.fields([
