@@ -643,44 +643,57 @@ exports.getAllProducts = async (req, res) => {
     // 3. Map Deals onto Products dynamically (Multi-Deal Engine)
     const enrichedProducts = products.map((product) => {
       // Filter ALL matching deals for this specific product
+      const prodVendorId = (product.vendorId?._id || product.vendorId)?.toString();
+      const prodCategoryLower = (product.category || "").trim().toLowerCase();
+      const prodSubcategoryLower = (product.subcategory || "").trim().toLowerCase();
+
       const matchingDeals = activeDeals.filter((deal) => {
+        // First verify vendor scope
+        const vendorMatches =
+          deal.vendorScope === "all"
+            ? true
+            : deal.vendorScope === "multiple"
+              ? Array.isArray(deal.vendorIds) &&
+                deal.vendorIds.some((vId) => vId.toString() === prodVendorId)
+              : !deal.vendorId || prodVendorId === deal.vendorId.toString();
+
+        if (!vendorMatches) return false;
+
         // A. Specific Products Match
         if (
           deal.appliesTo === "specific_items" &&
           Array.isArray(deal.applicableProducts) &&
-          deal.applicableProducts.some(
-            (pId) => pId.toString() === product._id.toString(),
-          )
+          deal.applicableProducts.some((item) => {
+            const pId = item?.product?._id || item?.product || item;
+            return pId?.toString() === product._id.toString();
+          })
         ) {
           return true;
         }
 
-        // B. Category Match
-        if (
-          deal.appliesTo === "category" &&
-          Array.isArray(deal.applicableCategories) &&
-          deal.applicableCategories.some(
-            (cId) =>
-              cId.toString() === product.category?.toString() ||
-              cId.toString() === product.categoryId?.toString(),
-          )
-        ) {
-          return true;
-        }
-
-        // C. Store-wide / All Items Match (supports single, multiple, or all vendors)
-        if (deal.appliesTo === "all_items") {
-          if (deal.vendorScope === "all") return true;
-          const prodVendorId = (product.vendorId?._id || product.vendorId)?.toString();
-          if (deal.vendorScope === "multiple") {
-            return (
-              Array.isArray(deal.vendorIds) &&
-              deal.vendorIds.some((vId) => vId.toString() === prodVendorId)
+        // B. Category / Subcategory Match
+        if (deal.appliesTo === "category") {
+          const idMatch =
+            Array.isArray(deal.applicableCategories) &&
+            deal.applicableCategories.some(
+              (cId) =>
+                cId.toString() === product.category?.toString() ||
+                cId.toString() === product.categoryId?.toString(),
             );
-          }
-          if (deal.vendorId) {
-            return prodVendorId === deal.vendorId.toString();
-          }
+          const nameMatch =
+            Array.isArray(deal.applicableCategoryNames) &&
+            deal.applicableCategoryNames.some((name) => {
+              const target = String(name).trim().toLowerCase();
+              return (
+                (prodCategoryLower && target === prodCategoryLower) ||
+                (prodSubcategoryLower && target === prodSubcategoryLower)
+              );
+            });
+          if (idMatch || nameMatch) return true;
+        }
+
+        // C. Store-wide / All Items Match
+        if (deal.appliesTo === "all_items") {
           return true;
         }
 

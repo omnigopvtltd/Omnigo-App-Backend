@@ -81,6 +81,16 @@ exports.createCampaign = async (req, res) => {
 
     const { campaignName, campaignType, startDate, endDate } = req.body;
 
+    if (
+      ["bogo_deal", "combo_deal"].includes((campaignType || "").toLowerCase()) &&
+      vendorScope !== "single"
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "BOGO and Combo campaigns can only be applied to a single vendor.",
+      });
+    }
+
     if (!campaignName || !campaignType || !startDate || !endDate) {
       return res.status(400).json({
         success: false,
@@ -202,6 +212,9 @@ exports.createCampaign = async (req, res) => {
       placement: req.body.placement || "home_banner",
       offerDetails: formattedOfferDetails,
       applicableCategories: parseObjectIdArray(req.body.applicableCategories),
+      applicableCategoryNames: Array.isArray(req.body.applicableCategoryNames)
+        ? req.body.applicableCategoryNames.map((s) => String(s).trim()).filter(Boolean)
+        : parseJsonField(req.body.applicableCategoryNames, []),
       applicableProducts: sanitizedApplicableProducts,
       eligibleCustomers:
         typeof req.body.eligibleCustomers === "string" &&
@@ -371,6 +384,13 @@ exports.updateCampaign = async (req, res) => {
           }))
         : [];
     }
+    if (req.body.applicableCategoryNames !== undefined) {
+      const parsedCatNames = parseJsonField(req.body.applicableCategoryNames, []);
+      campaign.applicableCategoryNames = Array.isArray(parsedCatNames)
+        ? parsedCatNames.map((s) => String(s).trim()).filter(Boolean)
+        : [];
+    }
+
     if (req.body.eligibleCustomers !== undefined) {
       campaign.eligibleCustomers =
         typeof req.body.eligibleCustomers === "string" &&

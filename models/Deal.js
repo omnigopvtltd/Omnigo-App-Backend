@@ -174,6 +174,7 @@ const dealSchema = new mongoose.Schema(
         ref: "Category",
       },
     ],
+    applicableCategoryNames: [{ type: String, trim: true }],
     applicableProducts: [
       {
         product: {

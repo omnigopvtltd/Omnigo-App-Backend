@@ -437,6 +437,16 @@ exports.createDeal = async (req, res) => {
 
     const { dealName, dealType, startDate, endDate } = req.body;
 
+    if (
+      ["bogo_deal", "combo_deal"].includes((dealType || "").toLowerCase()) &&
+      vendorScope !== "single"
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "BOGO and Combo deals can only be applied to a single vendor.",
+      });
+    }
+
     if (!dealName || !dealType || !startDate || !endDate) {
       return res.status(400).json({
         success: false,
@@ -587,6 +597,9 @@ exports.createDeal = async (req, res) => {
       placement: req.body.placement || "deals_section",
       offerDetails: formattedOfferDetails,
       applicableCategories: parseObjectIdArray(req.body.applicableCategories),
+      applicableCategoryNames: Array.isArray(req.body.applicableCategoryNames)
+        ? req.body.applicableCategoryNames.map((s) => String(s).trim()).filter(Boolean)
+        : parseJsonField(req.body.applicableCategoryNames, []),
       applicableProducts: sanitizedApplicableProducts,
       eligibleCustomers:
         typeof req.body.eligibleCustomers === "string" &&
@@ -1066,6 +1079,13 @@ exports.updateDeal = async (req, res) => {
       const parsedCategories = safeJsonParse(req.body.applicableCategories, []);
       deal.applicableCategories = Array.isArray(parsedCategories)
         ? parsedCategories.filter((id) => id && id !== "[]")
+        : [];
+    }
+
+    if (req.body.applicableCategoryNames !== undefined) {
+      const parsedCatNames = safeJsonParse(req.body.applicableCategoryNames, []);
+      deal.applicableCategoryNames = Array.isArray(parsedCatNames)
+        ? parsedCatNames.map((s) => String(s).trim()).filter(Boolean)
         : [];
     }
 

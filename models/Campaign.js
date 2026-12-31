@@ -170,6 +170,7 @@ const campaignSchema = new mongoose.Schema(
         ref: "FoodCategories",
       },
     ],
+    applicableCategoryNames: [{ type: String, trim: true }],
     applicableProducts: [
       {
         product: {
