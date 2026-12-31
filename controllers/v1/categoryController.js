@@ -1,4 +1,5 @@
 const Category = require("../../models/Category");
+const FoodCategories = require("../../models/FoodCategories");
 
 // Helper to broadcast socket events safely
 const emitSocketEvent = (req, event, payload) => {
@@ -23,7 +24,7 @@ exports.getAllCategories = async (req, res) => {
       query.categorySlug = categorySlug;
     }
 
-    const categories = await Category.find(query).sort({
+    const categories = await FoodCategories.find(query).sort({
       sortOrder: 1,
       createdAt: -1,
     });
