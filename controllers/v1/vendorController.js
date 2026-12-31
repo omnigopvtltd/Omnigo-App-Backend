@@ -15,6 +15,7 @@ const { body, validationResult } = require("express-validator");
 const Order = require("../../models/Order");
 const Deal = require("../../models/Deal");
 const Product = require("../../models/Product");
+const { createFlexibleRegex } = require("../../utils/categoryMatch");
 const {
   sendNotification,
   sendNotificationToVendor,
@@ -3974,14 +3975,11 @@ exports.vendorMenuProducts = async (req, res) => {
     }
     // 4. Fallback to Regular Product Category (e.g., "fast-food", "chinese", "burgers")
     else {
-      const slugified = cleanCategory
-        .replace(/&/g, "and")
-        .replace(/[\s_]+/g, "-")
-        .replace(/-+/g, "-");
+      const catRegex = createFlexibleRegex(cleanCategory);
 
       products = await Product.find({
         vendorId: vendorObjectId,
-        category: { $regex: new RegExp(`^${slugified}$`, "i") },
+        ...(catRegex ? { category: catRegex } : {}),
       })
         .select(
           "name description price images isFavourite rating category type",

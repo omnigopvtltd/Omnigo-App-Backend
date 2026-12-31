@@ -1,4 +1,5 @@
 const FoodCategory = require("../models/FoodCategories");
+const { getCandidateSlugs } = require("../utils/categoryMatch");
 
 // Helper to broadcast socket events safely
 const emitSocketEvent = (req, event, payload) => {
@@ -19,7 +20,8 @@ exports.getAllCategories = async (req, res) => {
     if (categorySlug === "grocery") {
       query.categorySlug = { $in: ["grocery", "pharmacy", "stationary"] };
     } else if (categorySlug) {
-      query.categorySlug = categorySlug;
+      const slugs = getCandidateSlugs(categorySlug);
+      query.categorySlug = { $in: slugs.length ? slugs : [categorySlug.trim().toLowerCase()] };
     }
 
     if (status && status !== "all") {
@@ -93,7 +95,8 @@ exports.getAllCategoriesWithSubCategories = async (req, res) => {
     if (categorySlug === "grocery") {
       query.categorySlug = { $in: ["grocery"] };
     } else if (categorySlug) {
-      query.categorySlug = categorySlug;
+      const slugs = getCandidateSlugs(categorySlug);
+      query.categorySlug = { $in: slugs.length ? slugs : [categorySlug.trim().toLowerCase()] };
     }
 
     // 1. Select required fields from MongoDB
@@ -102,15 +105,17 @@ exports.getAllCategoriesWithSubCategories = async (req, res) => {
         sortOrder: 1,
         createdAt: -1,
       })
-      .select("_id categoryName subCategories._id subCategories.name");
+      .select("_id categoryName categorySlug subCategories._id subCategories.name subCategories.slug");
 
-    // 2. Clean & format response payload to return ONLY id and name
+    // 2. Clean & format response payload
     const formattedCategories = categories.map((cat) => ({
       _id: cat._id,
       categoryName: cat.categoryName,
+      categorySlug: cat.categorySlug,
       subCategories: (cat.subCategories || []).map((sub) => ({
         _id: sub._id,
         name: sub.name,
+        slug: sub.slug,
       })),
     }));
 

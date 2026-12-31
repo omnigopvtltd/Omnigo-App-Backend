@@ -10,6 +10,10 @@ const Campaign = require("../models/Campaign");
 const { handleImageUploads } = require("../utils/cloudinaryUpload");
 const Deal = require("../models/Deal");
 const { getFirestore } = require("firebase-admin/firestore");
+const {
+  createFlexibleRegex,
+  getCandidateSlugs,
+} = require("../utils/categoryMatch");
 
 // Helper: Evaluates Best Deal for a given product
 const applyUniversalDealToProduct = async (productObj, activePromos = []) => {
@@ -182,11 +186,14 @@ const validateCategorySubcategory = async (categoryName, subcategoryName) => {
     return { valid: false, message: "Category is required when subcategory is specified" };
   }
 
-  const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const candidateSlugs = getCandidateSlugs(trimmedCat);
+  const catRegex = createFlexibleRegex(trimmedCat);
   const catDoc = await FoodCategories.findOne({
     $or: [
-      { categoryName: { $regex: new RegExp(`^${escapeRegex(trimmedCat)}$`, "i") } },
-      { categorySlug: trimmedCat.toLowerCase() },
+      ...(catRegex ? [{ categoryName: catRegex }] : []),
+      ...(candidateSlugs.length
+        ? [{ categorySlug: { $in: candidateSlugs } }]
+        : []),
     ],
   }).lean();
 
@@ -194,11 +201,17 @@ const validateCategorySubcategory = async (categoryName, subcategoryName) => {
     return { valid: false, message: `Selected category "${trimmedCat}" does not exist` };
   }
 
+  const subSlugs = new Set(getCandidateSlugs(trimmedSub));
+  const subRegex = createFlexibleRegex(trimmedSub);
   const subs = catDoc.subCategories || [];
   const subMatches = subs.some(
     (s) =>
-      (s.name && s.name.trim().toLowerCase() === trimmedSub.toLowerCase()) ||
-      (s.slug && s.slug.trim().toLowerCase() === trimmedSub.toLowerCase()),
+      (s.name &&
+        (s.name.trim().toLowerCase() === trimmedSub.toLowerCase() ||
+          (subRegex && subRegex.test(s.name)))) ||
+      (s.slug &&
+        (s.slug.trim().toLowerCase() === trimmedSub.toLowerCase() ||
+          subSlugs.has(s.slug.trim().toLowerCase()))),
   );
 
   if (!subMatches) {
@@ -338,16 +351,17 @@ exports.createProduct = async (req, res) => {
     // 4. Dynamic Parent Category & Subcategory Auto-Creation Logic
     const targetCategoryKey = normalizeKey(finalCategory);
     const targetCategorySlug = toSlug(finalCategory);
-    const escapedCategory = finalCategory.replace(
-      /[.*+?^${}()|[\]\\]/g,
-      "\\$&",
-    );
 
-    // Step 4A: Find existing Parent Category (by name, slug, or normalized key)
+    const candidateCategorySlugs = getCandidateSlugs(finalCategory);
+    const categoryFlexRegex = createFlexibleRegex(finalCategory);
+
+    // Step 4A: Find existing Parent Category (by name, slug variants, or flexible regex)
     let foodCategoryDoc = await FoodCategories.findOne({
       $or: [
-        { categoryName: { $regex: new RegExp(`^${escapedCategory}$`, "i") } },
-        { categorySlug: targetCategorySlug },
+        ...(categoryFlexRegex ? [{ categoryName: categoryFlexRegex }] : []),
+        ...(candidateCategorySlugs.length
+          ? [{ categorySlug: { $in: candidateCategorySlugs } }]
+          : []),
       ],
     });
 
@@ -574,24 +588,17 @@ exports.getAllProducts = async (req, res) => {
     } = req.query;
 
     const query = {};
-    const escapeRx = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
     // Filters
     if (vendorId) query.vendorId = vendorId;
     if (businessType && businessType !== "all") query.belongsTo = businessType;
     if (category && category !== "all") {
-      const normalized = category.trim();
-      const spaced = normalized.replace(/-/g, " ");
-      query.category = {
-        $regex: new RegExp(`^(${escapeRx(normalized)}|${escapeRx(spaced)})$`, "i"),
-      };
+      const catRegex = createFlexibleRegex(category);
+      if (catRegex) query.category = catRegex;
     }
     if (subcategory && subcategory !== "all") {
-      const normalizedSub = subcategory.trim();
-      const spacedSub = normalizedSub.replace(/-/g, " ");
-      query.subcategory = {
-        $regex: new RegExp(`^(${escapeRx(normalizedSub)}|${escapeRx(spacedSub)})$`, "i"),
-      };
+      const subRegex = createFlexibleRegex(subcategory);
+      if (subRegex) query.subcategory = subRegex;
     }
     if (type) query.type = type;
     if (status && status !== "all") query.status = status;
@@ -1127,21 +1134,39 @@ exports.getProductsByCategory = async (req, res) => {
       vendorId: { $exists: true, $ne: null },
     };
 
-    const createFlexibleRegex = (input) => {
-      if (!input) return null;
-      const sanitized = input
-        .trim()
-        .toLowerCase()
-        .replace(/[-_\s]+/g, "[-\\s_]*");
-      return new RegExp(`^${sanitized}$`, "i");
-    };
-
     if (category) {
-      query.category = createFlexibleRegex(category);
+      const categoryInput = category.trim();
+      const candidateSlugs = getCandidateSlugs(categoryInput);
+      const inputFlexRegex = createFlexibleRegex(categoryInput);
+
+      const categoryData = await FoodCategories.findOne({
+        $or: [
+          ...(candidateSlugs.length
+            ? [{ categorySlug: { $in: candidateSlugs } }]
+            : []),
+          ...(inputFlexRegex ? [{ categoryName: inputFlexRegex }] : []),
+        ],
+      }).select("categoryName categorySlug");
+
+      if (!categoryData) {
+        return res.status(404).json({
+          success: false,
+          message: "Category not found",
+          requestedCategory: categoryInput,
+        });
+      }
+
+      const flexCategoryRegex =
+        createFlexibleRegex(categoryData.categoryName) ||
+        createFlexibleRegex(categoryData.categorySlug) ||
+        inputFlexRegex;
+
+      query.category = flexCategoryRegex;
     }
 
     if (subcategory) {
-      query.subcategory = createFlexibleRegex(subcategory);
+      const subRegex = createFlexibleRegex(subcategory);
+      if (subRegex) query.subcategory = subRegex;
     }
 
     if (search) {
@@ -1206,7 +1231,10 @@ exports.getProductsByCategory = async (req, res) => {
     // 3. Map products with Universal Deal Calculations
     const productsWithVendor = await Promise.all(
       products.map(async (productDoc) => {
-        const product = productDoc.toObject();
+        const product =
+          typeof productDoc.toObject === "function"
+            ? productDoc.toObject()
+            : productDoc;
         const vendor = product.vendorId
           ? vendorMap.get(product.vendorId.toString())
           : null;
@@ -1336,7 +1364,10 @@ exports.getProductsByType = async (req, res) => {
     // 3. Map through products
     const formattedProducts = await Promise.all(
       products.map(async (productDoc) => {
-        const product = productDoc.toObject();
+        const product =
+          typeof productDoc.toObject === "function"
+            ? productDoc.toObject()
+            : productDoc;
         const seller = product.vendorId || product.homeChefId;
 
         if (!seller || !seller._id) return null;
@@ -1496,21 +1527,15 @@ exports.getProductsByVendorCategories = async (req, res) => {
     }
 
     const query = { vendorId };
+    const now = new Date();
 
     if (categoryName && categoryName.trim() !== "") {
-      // Convert query string into target slug format: "fries-and-pasta"
-      const slugifiedCategory = categoryName
-        .trim()
-        .toLowerCase()
-        .replace(/&/g, "and") // Convert "&" to "and"
-        .replace(/[\s_]+/g, "-") // Convert spaces and underscores to hyphens
-        .replace(/-+/g, "-"); // Normalize multiple hyphens to a single hyphen
-
-      query.category = slugifiedCategory;
+      const catRegex = createFlexibleRegex(categoryName);
+      if (catRegex) query.category = catRegex;
     }
 
     const products = await Product.find(query)
-      .select("name images weight price description category")
+      .select("name images weight price discountPrice description category subcategory vendorId rating isAvailable isFavourite")
       .lean();
 
     const vendorIds = products.map((p) => p.vendorId).filter(Boolean);
@@ -1548,7 +1573,10 @@ exports.getProductsByVendorCategories = async (req, res) => {
     // 3. Map products with Universal Deal Calculations
     const productsWithVendor = await Promise.all(
       products.map(async (productDoc) => {
-        const product = productDoc.toObject();
+        const product =
+          typeof productDoc.toObject === "function"
+            ? productDoc.toObject()
+            : productDoc;
         const vendor = product.vendorId
           ? vendorMap.get(product.vendorId.toString())
           : null;
@@ -1735,16 +1763,16 @@ exports.getProductsByVendorSubcategories = async (req, res) => {
       $or: [{ vendorId }, { chefId: vendorId }],
     };
 
-    // 2. Partial & case-insensitive matching for subcategory
+    // 2. Flexible matching for subcategory (handles casing, spaces, hyphens, underscores, '&'/'and')
     if (subcategoryName) {
-      const cleanSubcategory = subcategoryName.trim();
-      query.subcategory = new RegExp(cleanSubcategory, "i");
+      const subRegex = createFlexibleRegex(subcategoryName);
+      if (subRegex) query.subcategory = subRegex;
     }
 
-    // 3. Partial & case-insensitive matching for category
+    // 3. Flexible matching for category (handles casing, spaces, hyphens, underscores, '&'/'and')
     if (categoryName) {
-      const cleanCategory = categoryName.trim();
-      query.category = new RegExp(cleanCategory, "i");
+      const catRegex = createFlexibleRegex(categoryName);
+      if (catRegex) query.category = catRegex;
     }
 
     const products = await Product.find(query).select(
@@ -1788,7 +1816,10 @@ exports.getProductsByVendorSubcategories = async (req, res) => {
     // 3. Map products with Universal Deal Calculations
     const productsWithVendor = await Promise.all(
       products.map(async (productDoc) => {
-        const product = productDoc.toObject();
+        const product =
+          typeof productDoc.toObject === "function"
+            ? productDoc.toObject()
+            : productDoc;
         const vendor = product.vendorId
           ? vendorMap.get(product.vendorId.toString())
           : null;
@@ -1908,7 +1939,10 @@ exports.getProductsByVendorTypes = async (req, res) => {
     // 3. Map products with Universal Deal Calculations
     const productsWithVendor = await Promise.all(
       products.map(async (productDoc) => {
-        const product = productDoc.toObject();
+        const product =
+          typeof productDoc.toObject === "function"
+            ? productDoc.toObject()
+            : productDoc;
         const vendor = product.vendorId
           ? vendorMap.get(product.vendorId.toString())
           : null;
@@ -2292,9 +2326,10 @@ exports.updateProduct = async (req, res) => {
     if (req.body.vendorId !== undefined) product.vendorId = req.body.vendorId;
     if (req.body.belongsTo !== undefined)
       product.belongsTo = req.body.belongsTo;
-    if (req.body.category !== undefined) product.category = req.body.category;
+    if (req.body.category !== undefined)
+      product.category = String(req.body.category).trim().toLowerCase();
     if (req.body.subcategory !== undefined)
-      product.subcategory = req.body.subcategory;
+      product.subcategory = String(req.body.subcategory).trim();
 
     if (req.body.category !== undefined || req.body.subcategory !== undefined) {
       const catSubValidation = await validateCategorySubcategory(
