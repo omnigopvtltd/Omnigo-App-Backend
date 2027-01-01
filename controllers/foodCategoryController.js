@@ -166,9 +166,21 @@ exports.createCategory = async (req, res) => {
       });
     }
 
+    // The admin form always sends sortOrder 0, which would show the new category
+    // first, so place it after the existing ones instead.
+    let sortOrder = Number(req.body.sortOrder) || 0;
+    if (!sortOrder) {
+      const last = await FoodCategory.findOne()
+        .sort({ sortOrder: -1 })
+        .select("sortOrder")
+        .lean();
+      sortOrder = (last?.sortOrder || 0) + 1;
+    }
+
     const category = new FoodCategory({
       ...req.body,
       categoryName: rawName,
+      sortOrder,
     });
     await category.save();
     emitSocketEvent(req, "category:created", category);
