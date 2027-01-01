@@ -779,6 +779,10 @@ exports.getAllProducts = async (req, res) => {
     return res.status(200).json({
       success: true,
       count: enrichedProducts.length,
+      // Admin panel reads these from the top level
+      total,
+      page: pageNum,
+      totalPages,
       pagination: {
         currentPage: pageNum,
         limit: limitNum,
