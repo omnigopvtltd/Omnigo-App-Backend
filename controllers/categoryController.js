@@ -1,4 +1,6 @@
 const Category = require("../models/Category");
+const FoodCategories = require("../models/FoodCategories");
+const { getCandidateSlugs } = require("../utils/categoryMatch");
 
 // Helper to broadcast socket events safely
 const emitSocketEvent = (req, event, payload) => {
@@ -28,10 +30,55 @@ exports.getAllCategories = async (req, res) => {
       createdAt: -1,
     });
 
+    // The admin panel saves food categories in FoodCategories, so add the ones
+    // missing from "Food" to the response (nothing is written to the database).
+    const data = categories.map((category) => category.toObject());
+    const food = data.find((category) => category.categorySlug === "food");
+
+    if (food) {
+      // FoodCategories also holds these Mart / Pharmacy categories
+      const nonFoodSlugs = ["grocery", "stationary", "stationery", "medicine", "medicines", "pharmacy"];
+      const slugsOf = (name, slug) => [
+        ...getCandidateSlugs(name),
+        ...getCandidateSlugs(slug),
+      ];
+
+      const usedSlugs = new Set([
+        ...nonFoodSlugs,
+        ...(food.subCategories || []).flatMap((sub) => slugsOf(sub.name, sub.slug)),
+      ]);
+
+      const foodCategories = await FoodCategories.find({ status: { $ne: "inactive" } })
+        .sort({ sortOrder: 1, createdAt: -1 })
+        .select("-subCategories")
+        .lean();
+
+      const missing = foodCategories.filter(
+        (item) =>
+          !slugsOf(item.categoryName, item.categorySlug).some((slug) => usedSlugs.has(slug)),
+      );
+
+      food.subCategories = [
+        ...(food.subCategories || []),
+        ...missing.map((item) => ({
+          _id: item._id,
+          name: item.categoryName,
+          slug: item.categorySlug,
+          image: item.image || "",
+          icon: item.icon || "",
+          description: item.description || "",
+          sortOrder: item.sortOrder || 0,
+          status: item.status,
+          createdAt: item.createdAt,
+          updatedAt: item.updatedAt,
+        })),
+      ];
+    }
+
     return res.status(200).json({ 
       success: true, 
-      count: categories.length,
-      data: categories 
+      count: data.length,
+      data 
     });
   } catch (error) {
     return res.status(500).json({ 
