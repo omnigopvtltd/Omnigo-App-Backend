@@ -1,10 +1,7 @@
 const Category = require("../models/Category");
-<<<<<<< HEAD
-=======
 const FoodCategories = require("../models/FoodCategories");
 const { getCandidateSlugs } = require("../utils/categoryMatch");
 const { NON_FOOD_SLUGS, orderFoodCategories } = require("../utils/categoryOrder");
->>>>>>> origin/staging
 
 // Helper to broadcast socket events safely
 const emitSocketEvent = (req, event, payload) => {
