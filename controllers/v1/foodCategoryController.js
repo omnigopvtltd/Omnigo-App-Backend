@@ -1,5 +1,6 @@
 const FoodCategory = require("../../models/FoodCategories");
 const { getCandidateSlugs } = require("../../utils/categoryMatch");
+const { MART_SLUGS, HIDDEN_FROM_FOOD_SLUGS, orderFoodCategories } = require("../../utils/categoryOrder");
 
 // Helper to broadcast socket events safely
 const emitSocketEvent = (req, event, payload) => {
@@ -18,11 +19,16 @@ exports.getAllCategories = async (req, res) => {
     const query = {};
 
     if (categorySlug === "grocery") {
-      query.categorySlug = { $in: ["grocery"] };
+      query.categorySlug = { $in: MART_SLUGS };
     } 
     else if (categorySlug) {
       const slugs = getCandidateSlugs(categorySlug);
       query.categorySlug = { $in: slugs.length ? slugs : [categorySlug.trim().toLowerCase()] };
+    }
+
+    // Customers see these under Mart, not in the Food list
+    if (req.user?.role === "user" && !categorySlug) {
+      query.categorySlug = { $nin: HIDDEN_FROM_FOOD_SLUGS };
     }
 
     const categories = await FoodCategory.find(query).sort({
@@ -33,7 +39,7 @@ exports.getAllCategories = async (req, res) => {
     return res.status(200).json({ 
       success: true, 
       count: categories.length,
-      data: categories 
+      data: orderFoodCategories(categories) 
     });
   } catch (error) {
     return res.status(500).json({ 
@@ -53,10 +59,15 @@ exports.getAllCategoriesWithSubCategories = async (req, res) => {
     const query = {};
 
     if (categorySlug === "grocery") {
-      query.categorySlug = { $in: ["grocery"] };
+      query.categorySlug = { $in: MART_SLUGS };
     } else if (categorySlug) {
       const slugs = getCandidateSlugs(categorySlug);
       query.categorySlug = { $in: slugs.length ? slugs : [categorySlug.trim().toLowerCase()] };
+    }
+
+    // Customers see these under Mart, not in the Food list
+    if (req.user?.role === "user" && !categorySlug) {
+      query.categorySlug = { $nin: HIDDEN_FROM_FOOD_SLUGS };
     }
 
     // 1. Select required fields from MongoDB
@@ -65,10 +76,10 @@ exports.getAllCategoriesWithSubCategories = async (req, res) => {
         sortOrder: 1,
         createdAt: -1,
       })
-      .select("_id categoryName categorySlug subCategories._id subCategories.name subCategories.slug");
+      .select("_id categoryName categorySlug sortOrder subCategories._id subCategories.name subCategories.slug");
 
     // 2. Clean & format response payload
-    const formattedCategories = categories.map((cat) => ({
+    const formattedCategories = orderFoodCategories(categories).map((cat) => ({
       _id: cat._id,
       categoryName: cat.categoryName,
       categorySlug: cat.categorySlug,
