@@ -25,7 +25,7 @@ exports.getAllCategories = async (req, res) => {
       query.categorySlug = { $in: slugs.length ? slugs : [categorySlug.trim().toLowerCase()] };
     }
 
-    // Customers see these under Mart, not in the Food list
+    // Customers see these under Mart or Pharmacy, not in the Food list
     if (req.user?.role === "user" && !categorySlug && !search) {
       query.categorySlug = { $nin: HIDDEN_FROM_FOOD_SLUGS };
     }
@@ -105,7 +105,7 @@ exports.getAllCategoriesWithSubCategories = async (req, res) => {
       query.categorySlug = { $in: slugs.length ? slugs : [categorySlug.trim().toLowerCase()] };
     }
 
-    // Customers see these under Mart, not in the Food list
+    // Customers see these under Mart or Pharmacy, not in the Food list
     if (req.user?.role === "user" && !categorySlug) {
       query.categorySlug = { $nin: HIDDEN_FROM_FOOD_SLUGS };
     }

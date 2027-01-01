@@ -1,7 +1,7 @@
 const Category = require("../models/Category");
 const FoodCategories = require("../models/FoodCategories");
 const { getCandidateSlugs } = require("../utils/categoryMatch");
-const { MART_SLUGS, orderFoodCategories } = require("../utils/categoryOrder");
+const { NON_FOOD_SLUGS, orderFoodCategories } = require("../utils/categoryOrder");
 
 // Helper to broadcast socket events safely
 const emitSocketEvent = (req, event, payload) => {
@@ -31,31 +31,34 @@ exports.getAllCategories = async (req, res) => {
       createdAt: -1,
     });
 
-    // The admin panel saves categories in FoodCategories, so add the ones missing
-    // from "Food" and "Mart" to the response (nothing is written to the database).
+    // The admin panel saves food categories in FoodCategories, so add the ones
+    // missing from "Food" to the response (nothing is written to the database).
     const data = categories.map((category) => category.toObject());
     const food = data.find((category) => category.categorySlug === "food");
-    const mart = data.find((category) => category.categorySlug === "mart");
 
-    if (food || mart) {
-      const saved = await FoodCategories.find({ status: { $ne: "inactive" } })
-        .sort({ sortOrder: 1, createdAt: -1 })
-        .select("-subCategories")
-        .lean();
-
+    if (food) {
+      const subCategories = food.subCategories || [];
       const slugsOf = (name, slug) => [
         ...getCandidateSlugs(name),
         ...getCandidateSlugs(slug),
       ];
-      const isMart = (item) => MART_SLUGS.includes(item.categorySlug);
+      const usedSlugs = new Set(subCategories.flatMap((sub) => slugsOf(sub.name, sub.slug)));
 
-      const withMissing = (subCategories = [], items) => {
-        const used = new Set(subCategories.flatMap((sub) => slugsOf(sub.name, sub.slug)));
-        const missing = items.filter(
-          (item) => !slugsOf(item.categoryName, item.categorySlug).some((slug) => used.has(slug)),
-        );
+      const foodCategories = await FoodCategories.find({
+        status: { $ne: "inactive" },
+        categorySlug: { $nin: NON_FOOD_SLUGS },
+      })
+        .sort({ sortOrder: 1, createdAt: -1 })
+        .select("-subCategories")
+        .lean();
 
-        return [
+      const missing = foodCategories.filter(
+        (item) =>
+          !slugsOf(item.categoryName, item.categorySlug).some((slug) => usedSlugs.has(slug)),
+      );
+
+      food.subCategories = orderFoodCategories(
+        [
           ...subCategories,
           ...missing.map((item) => ({
             _id: item._id,
@@ -64,23 +67,14 @@ exports.getAllCategories = async (req, res) => {
             image: item.image || "",
             icon: item.icon || "",
             description: item.description || "",
-            sortOrder: item.sortOrder || 100,
+            sortOrder: item.sortOrder || 0,
             status: item.status,
             createdAt: item.createdAt,
             updatedAt: item.updatedAt,
           })),
-        ];
-      };
-
-      if (food) {
-        food.subCategories = orderFoodCategories(
-          withMissing(food.subCategories, saved.filter((item) => !isMart(item))),
-          "slug",
-        );
-      }
-      if (mart) {
-        mart.subCategories = withMissing(mart.subCategories, saved.filter(isMart));
-      }
+        ],
+        "slug",
+      );
     }
 
     return res.status(200).json({ 

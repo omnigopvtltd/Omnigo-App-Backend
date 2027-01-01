@@ -4,11 +4,17 @@ const FIRST_SLUGS = ["fast-food", "bakery", "desi-home-kitchen", "sweets-and-des
 const LAST_SLUGS = ["chinese", "bbq-grill", "others"];
 
 // Categories shown under Mart
-const MART_SLUGS = ["grocery", "stationary", "medicine", "pharmacy"];
+const MART_SLUGS = ["grocery", "stationary"];
 
-// Mart categories the customer app must not show under Food
+// Categories shown under Pharmacy only
+const PHARMACY_SLUGS = ["medicine", "pharmacy"];
+
+// Everything that does not belong under Food
+const NON_FOOD_SLUGS = [...MART_SLUGS, ...PHARMACY_SLUGS];
+
+// Left out of the customer app's Food list
 // (the app already leaves out grocery by itself)
-const HIDDEN_FROM_FOOD_SLUGS = ["stationary", "medicine", "pharmacy"];
+const HIDDEN_FROM_FOOD_SLUGS = ["stationary", ...PHARMACY_SLUGS];
 
 // Returns the list in display order. sortOrder is set to match, so clients that
 // sort by sortOrder get the same order. Nothing is written to the database.
@@ -29,4 +35,4 @@ const orderFoodCategories = (list = [], slugField = "categorySlug") => {
     .sort((a, b) => a.sortOrder - b.sortOrder);
 };
 
-module.exports = { MART_SLUGS, HIDDEN_FROM_FOOD_SLUGS, orderFoodCategories };
+module.exports = { MART_SLUGS, NON_FOOD_SLUGS, HIDDEN_FROM_FOOD_SLUGS, orderFoodCategories };
