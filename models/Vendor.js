@@ -257,6 +257,12 @@ const vendorSchema = new mongoose.Schema(
       enum: ["basic", "premium", "featured", ""],
       default: "basic",
     },
+
+    packageDetails: {
+      startDate: { type: Date, default: null },
+      endDate: { type: Date, default: null },
+      isPaid: { type: Boolean, default: false },
+    },
     // },
 
     // =====================================================

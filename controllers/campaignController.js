@@ -1,5 +1,6 @@
 const Campaign = require("../models/Campaign");
 const VendorBranch = require("../models/VendorBranch");
+const { offersForVendor } = require("../utils/offerScope");
 const {
   handleImageUploads,
   uploadSingleToCloudinary,
@@ -599,7 +600,7 @@ exports.getCampaignsByVendor = async (req, res) => {
     } = req.query;
 
     // 1. Build Single Unified Filter Query Object
-    const filter = { vendorId };
+    const filter = { ...offersForVendor(vendorId) };
 
     if (search) {
       filter.$or = [

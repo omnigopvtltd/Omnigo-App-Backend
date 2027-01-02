@@ -77,6 +77,7 @@ app.use("/api/location", require("./routes/locationRoutes"));
 // ================= VENDORS =================
 
 // ================= RIDERS =================
+app.use("/api/admin/vendors", require("./routes/adminVendorRoutes"));
 app.use("/api/admin", require("./routes/adminRoutes"));
 
 // ================= RIDERS =================

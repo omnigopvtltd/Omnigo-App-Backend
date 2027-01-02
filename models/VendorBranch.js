@@ -262,6 +262,10 @@ const vendorBranchSchema = new mongoose.Schema(
     isSponsored: { type: Boolean, default: false },
     isFreeDelivery: { type: Boolean, default: true },
     commissionRate: { type: Number, default: 15 }, // %
+    branchCode: { type: String, default: "", trim: true },
+    zone: { type: mongoose.Schema.Types.ObjectId, ref: "Zone", default: null },
+    minOrderValue: { type: Number, default: 0, min: 0 },
+    deliveryRadiusKm: { type: Number, default: 5, min: 0 },
     wallet: {
       balance: { type: Number, default: 0 },
     },

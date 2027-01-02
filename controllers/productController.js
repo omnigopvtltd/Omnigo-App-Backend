@@ -14,6 +14,7 @@ const {
   createFlexibleRegex,
   getCandidateSlugs,
 } = require("../utils/categoryMatch");
+const { offerAppliesToVendor } = require("../utils/offerScope");
 
 // Helper: Evaluates Best Deal for a given product
 const applyUniversalDealToProduct = async (productObj, activePromos = []) => {
@@ -37,15 +38,9 @@ const applyUniversalDealToProduct = async (productObj, activePromos = []) => {
   }
 
   // 1. Filter deals applicable to this vendor
-  const vendorPromos = activePromos.filter((promo) => {
-    const pVendorId = promo.vendorId?._id
-      ? promo.vendorId._id.toString()
-      : promo.vendorId
-        ? promo.vendorId.toString()
-        : null;
-
-    return !pVendorId || pVendorId === prodVendorId;
-  });
+  const vendorPromos = activePromos.filter((promo) =>
+    offerAppliesToVendor(promo, prodVendorId),
+  );
 
   // 2. Separate matching deals by precedence scope
   const itemSpecificPromos = [];
@@ -639,13 +634,18 @@ exports.getAllProducts = async (req, res) => {
 
     let totalPages = Math.ceil(total / limitNum) || 1;
 
-    // 2. Fetch Active Deals
+    // 2. Fetch Active Deals & Campaigns
     const now = new Date();
-    const activeDeals = await Deal.find({
+    const live = {
       isActive: true,
       startDate: { $lte: now },
       endDate: { $gte: now },
-    }).lean();
+    };
+    const [deals, campaigns] = await Promise.all([
+      Deal.find(live).lean(),
+      Campaign.find(live).lean(),
+    ]);
+    const activeDeals = [...deals, ...campaigns];
 
     // 3. Map Deals onto Products dynamically (Multi-Deal Engine)
     const enrichedProducts = products.map((product) => {
@@ -745,7 +745,7 @@ exports.getAllProducts = async (req, res) => {
             dealTag = `Rs. ${discountValue} OFF`;
           else if (offerType === "special_price")
             dealTag = `Rs. ${dealPrice} SPECIAL`;
-          else dealTag = deal.dealName || "SPECIAL DEAL";
+          else dealTag = deal.dealName || deal.campaignName || "SPECIAL DEAL";
         }
       });
 
@@ -767,8 +767,8 @@ exports.getAllProducts = async (req, res) => {
         activeDealDetails: selectedDeal
           ? {
               dealId: selectedDeal._id,
-              dealName: selectedDeal.dealName,
-              dealType: selectedDeal.dealType,
+              dealName: selectedDeal.dealName || selectedDeal.campaignName,
+              dealType: selectedDeal.dealType || selectedDeal.campaignType,
               tag: dealTag,
               offerDetails: selectedDeal.offerDetails,
             }
@@ -1337,6 +1337,8 @@ exports.getProductsByType = async (req, res) => {
       .sort(sort)
       .skip(skip)
       .limit(limitNum);
+    const total = await Product.countDocuments(query);
+    const totalPages = Math.ceil(total / limitNum) || 1;
 
     // 2. Fetch ALL Active Deals & Campaigns
     const [activeDeals, activeCampaigns] = await Promise.all([
@@ -1366,44 +1368,46 @@ exports.getProductsByType = async (req, res) => {
     const activePromos = [...activeDeals, ...activeCampaigns];
 
     // 3. Map through products
-    const formattedProducts = await Promise.all(
-      products.map(async (productDoc) => {
-        const product =
-          typeof productDoc.toObject === "function"
-            ? productDoc.toObject()
-            : productDoc;
-        const seller = product.vendorId || product.homeChefId;
+    const formattedProducts = (
+      await Promise.all(
+        products.map(async (productDoc) => {
+          const product =
+            typeof productDoc.toObject === "function"
+              ? productDoc.toObject()
+              : productDoc;
+          const seller = product.vendorId || product.homeChefId;
 
-        if (!seller || !seller._id) return null;
+          if (!seller || !seller._id) return null;
 
-        const dealData = await applyUniversalDealToProduct(
-          product,
-          activePromos,
-        );
+          const dealData = await applyUniversalDealToProduct(
+            product,
+            activePromos,
+          );
 
-        return {
-          _id: product._id,
-          name: product.name,
-          images: product.images || [],
-          weight: product.weight || "",
-          price: product.price,
-          discountPrice:
-            dealData.hasActiveDeal == true
-              ? dealData.discountPrice
-              : product.discountPrice || 0,
-          hasActiveDeal: dealData.hasActiveDeal,
-          tag: dealData.tag,
-          rating: product.rating,
-          type: product.type,
-          isFavourite: Boolean(product.isFavourite),
-          vendor: {
-            _id: seller._id,
-            name: seller.businessName,
-            logo: seller.logo,
-            deliveryTime: seller.deliveryTime,
-          },
-        };
-      }),
+          return {
+            _id: product._id,
+            name: product.name,
+            images: product.images || [],
+            weight: product.weight || "",
+            price: product.price,
+            discountPrice:
+              dealData.hasActiveDeal == true
+                ? dealData.discountPrice
+                : product.discountPrice || 0,
+            hasActiveDeal: dealData.hasActiveDeal,
+            tag: dealData.tag,
+            rating: product.rating,
+            type: product.type,
+            isFavourite: Boolean(product.isFavourite),
+            vendor: {
+              _id: seller._id,
+              name: seller.businessName,
+              logo: seller.logo,
+              deliveryTime: seller.deliveryTime,
+            },
+          };
+        }),
+      )
     ).filter(Boolean);
 
     return res.status(200).json({

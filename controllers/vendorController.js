@@ -16,6 +16,7 @@ const Order = require("../models/Order");
 const Deal = require("../models/Deal");
 const Product = require("../models/Product");
 const { createFlexibleRegex } = require("../utils/categoryMatch");
+const { offersForVendor } = require("../utils/offerScope");
 const {
   sendNotification,
   sendNotificationToVendor,
@@ -3271,7 +3272,7 @@ exports.vendorsMenu = async (req, res) => {
     ] = await Promise.all([
       // Group Active Campaigns by campaignType for this Vendor
       Campaign.aggregate([
-        { $match: { vendorId: vendorObjectId, isActive: true } },
+        { $match: { ...offersForVendor(vendorObjectId), isActive: true } },
         { $sort: { createdAt: -1 } },
         {
           $group: {
@@ -3302,7 +3303,7 @@ exports.vendorsMenu = async (req, res) => {
 
       // Group Active Deals by dealType for this Vendor
       Deal.aggregate([
-        { $match: { vendorId: vendorObjectId, isActive: true } },
+        { $match: { ...offersForVendor(vendorObjectId), isActive: true } },
         { $sort: { isFeatured: -1, createdAt: -1 } },
         {
           $group: {
@@ -3310,11 +3311,16 @@ exports.vendorsMenu = async (req, res) => {
             items: {
               $push: {
                 _id: "$_id",
-                name: "$title",
-                image: "$image",
-                originalPrice: "$originalPrice",
-                discountPrice: "$discountPrice",
+                name: "$dealName",
+                description: "$description",
+                image: "$dealBanner",
+                originalPrice: "$offerDetails.originalPrice",
+                price: "$offerDetails.dealPrice",
+                discountPrice: "$offerDetails.dealPrice",
                 dealType: "$dealType",
+                offerType: "$offerDetails.offerType",
+                discountType: "$offerDetails.discountType",
+                discountValue: "$offerDetails.discountValue",
               },
             },
           },
@@ -3396,13 +3402,11 @@ exports.vendorsMenu = async (req, res) => {
 
     // 3. Section 1: Deals
     const dealTypes = [
-      { key: "Offer Deal", label: "Offer Deals" },
-      { key: "Bogo Deal", label: "Bogo Deals" },
-      { key: "Combo Deal", label: "Combo Deals" },
-      { key: "Flash Deal", label: "Flash Deals" },
-      { key: "Seasonal Deal", label: "Seasonal Deals" },
-      { key: "Free Delivery Deal", label: "Free Delivery Deals" },
-      { key: "Daily Deal", label: "Daily Deals" },
+      { key: "flash_deal", label: "Flash Deals" },
+      { key: "discount_deal", label: "Discount Deals" },
+      { key: "bogo_deal", label: "Bogo Deals" },
+      { key: "combo_deal", label: "Combo Deals" },
+      { key: "custom_deal", label: "Custom Deals" },
     ];
 
     dealTypes.forEach(({ key, label }) => {
@@ -3428,6 +3432,14 @@ exports.vendorsMenu = async (req, res) => {
 
     campaignType.forEach(({ key, label }) => {
       if (campaignMap[key] && campaignMap[key].length > 0) {
+        // Deals of the same type already have a section: add to it
+        const section = categoriesResponse.find(
+          (c) => c.categoryName === label,
+        );
+        if (section) {
+          section.products = [...section.products, ...campaignMap[key]];
+          return;
+        }
         categoriesResponse.push({
           _id: new mongoose.Types.ObjectId(),
           categoryName: label,
@@ -3531,7 +3543,7 @@ exports.vendorMenu = async (req, res) => {
       Campaign.aggregate([
         {
           $match: {
-            vendorId: vendorObjectId,
+            ...offersForVendor(vendorObjectId),
             isActive: true,
             endDate: { $gte: now },
           },
@@ -3563,7 +3575,7 @@ exports.vendorMenu = async (req, res) => {
       Deal.aggregate([
         {
           $match: {
-            vendorId: vendorObjectId,
+            ...offersForVendor(vendorObjectId),
             isActive: true,
             endDate: { $gte: now },
           },
@@ -3648,7 +3660,7 @@ exports.vendorMenu = async (req, res) => {
       // 📌 FETCH ACTIVE STORE-WIDE FLASH DEALS & DISCOUNT DEALS ONLY
       Promise.all([
         Deal.find({
-          vendorId: vendorObjectId,
+          ...offersForVendor(vendorObjectId),
           isActive: true,
           appliesTo: "all_items",
           dealType: { $in: ["flash_deal", "discount_deal"] },
@@ -3656,7 +3668,7 @@ exports.vendorMenu = async (req, res) => {
           endDate: { $gte: now },
         }).lean(),
         Campaign.find({
-          vendorId: vendorObjectId,
+          ...offersForVendor(vendorObjectId),
           isActive: true,
           appliesTo: "all_items",
           campaignType: { $in: ["flash_deal", "discount_deal"] },
@@ -3948,18 +3960,32 @@ exports.vendorMenuProducts = async (req, res) => {
     //   }));
     // }
 
-    // 2. Check if Category is a Campaign
+    // 2. Check if Category is an offer type: deals and campaigns share these
     else if (campaignTypeMap[cleanCategory]) {
-      const campaigns = await Campaign.find({
-        vendorId: vendorObjectId,
-        campaignType: campaignTypeMap[cleanCategory],
-        isActive: true,
-      }).lean();
+      const offerType = campaignTypeMap[cleanCategory];
+      const [deals, campaigns] = await Promise.all([
+        Deal.find({
+          ...offersForVendor(vendorObjectId),
+          dealType: offerType,
+          isActive: true,
+          endDate: { $gte: new Date() },
+        })
+          .sort({ createdAt: -1 })
+          .lean(),
+        Campaign.find({
+          ...offersForVendor(vendorObjectId),
+          campaignType: offerType,
+          isActive: true,
+        }).lean(),
+      ]);
 
-      // Extract all applicable product ObjectIds across campaigns
-      const allProductIds = campaigns.flatMap(
-        (c) => c.applicableProducts || [],
-      );
+      // Extract all applicable product ObjectIds across deals and campaigns
+      const allProductIds = [
+        ...deals.flatMap((d) =>
+          (d.applicableProducts || []).map((item) => item.product),
+        ),
+        ...campaigns.flatMap((c) => c.applicableProducts || []),
+      ].filter(Boolean);
 
       // Fetch product details for all applicable IDs in a single DB query
       const productsList = await Product.find({
@@ -3976,8 +4002,26 @@ exports.vendorMenuProducts = async (req, res) => {
         productMap[p._id.toString()] = p;
       });
 
+      const dealCards = deals.map((d) => ({
+        _id: d._id,
+        name: d.dealName,
+        description: d.description,
+        image: d.dealBanner,
+        banner: d.dealBanner,
+        dealType: d.dealType,
+        discountType: d.offerDetails?.discountType,
+        discountValue: d.offerDetails?.discountValue,
+        originalPrice: d.offerDetails?.originalPrice || 0,
+        price: d.offerDetails?.dealPrice || 0,
+        applicableCategories: d.applicableCategories || [],
+        applicableProducts: (d.applicableProducts || [])
+          .map((item) => productMap[item.product?.toString()])
+          .filter(Boolean),
+        isDeal: true,
+      }));
+
       // Map campaigns with populated applicable products
-      products = campaigns.map((c) => ({
+      const campaignCards = campaigns.map((c) => ({
         _id: c._id,
         name: c.campaignName,
         description: c.description,
@@ -3993,11 +4037,13 @@ exports.vendorMenuProducts = async (req, res) => {
           .filter(Boolean), // Remove any un-matched or null items
         isCampaign: true,
       }));
+
+      products = [...dealCards, ...campaignCards];
     }
     // 3. Check if Category is a Deal
     else if (cleanCategory.includes("deal")) {
       const deals = await Deal.find({
-        vendorId: vendorObjectId,
+        ...offersForVendor(vendorObjectId),
         isActive: true,
         $or: [
           { dealType: { $regex: new RegExp(`^${categoryName}$`, "i") } },
@@ -4531,7 +4577,7 @@ exports.getHomeChefById = async (req, res) => {
 
     // Fetch associated Products and Deals using your existing models
     const products = await Product.find({ vendorId: id, isAvailable: true });
-    const deals = await Deal.find({ vendorId: id, isActive: true });
+    const deals = await Deal.find({ ...offersForVendor(id), isActive: true });
 
     return res.status(200).json({
       success: true,

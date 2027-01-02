@@ -139,6 +139,7 @@ const Campaign = require("../models/Campaign");
 const Order = require("../models/Order");
 const mongoose = require("mongoose");
 const Deal = require("../models/Deal");
+const { offerAppliesToVendor } = require("../utils/offerScope");
 
 // Helper: Evaluates Best Deal for a given product
 const applyUniversalDealToProduct = async (productObj, activePromos = []) => {
@@ -162,15 +163,9 @@ const applyUniversalDealToProduct = async (productObj, activePromos = []) => {
   }
 
   // 1. Filter deals applicable to this vendor
-  const vendorPromos = activePromos.filter((promo) => {
-    const pVendorId = promo.vendorId?._id
-      ? promo.vendorId._id.toString()
-      : promo.vendorId
-        ? promo.vendorId.toString()
-        : null;
-
-    return !pVendorId || pVendorId === prodVendorId;
-  });
+  const vendorPromos = activePromos.filter((promo) =>
+    offerAppliesToVendor(promo, prodVendorId),
+  );
 
   // 2. Separate matching deals by precedence scope
   const itemSpecificPromos = [];

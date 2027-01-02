@@ -377,6 +377,7 @@
 
 const Deal = require("../models/Deal");
 const VendorBranch = require("../models/VendorBranch");
+const { offersForVendor } = require("../utils/offerScope");
 const {
   handleImageUploads,
   uploadSingleToCloudinary,
@@ -820,7 +821,7 @@ exports.getAllVendorDeals = async (req, res) => {
     const skip = (pageNum - 1) * limitNum;
 
     const [deals, total] = await Promise.all([
-      Deal.find({ ...query, vendorId })
+      Deal.find({ ...query, ...offersForVendor(vendorId) })
         .populate("vendorId", "businessName logo rating")
         .populate(
           "branchId",
@@ -835,7 +836,7 @@ exports.getAllVendorDeals = async (req, res) => {
         .skip(skip)
         .limit(limitNum)
         .lean(),
-      Deal.countDocuments(query),
+      Deal.countDocuments({ ...query, ...offersForVendor(vendorId) }),
     ]);
 
     const vendorIds = [
