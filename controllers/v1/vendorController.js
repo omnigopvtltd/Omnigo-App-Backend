@@ -14,11 +14,6 @@ const { OAuth2Client } = require("google-auth-library");
 const { body, validationResult } = require("express-validator");
 const Order = require("../../models/Order");
 const Deal = require("../../models/Deal");
-const {
-  getProductId,
-  activeSpecificDealsQuery,
-  getSpecificDealPrice,
-} = require("../../utils/specificDeals");
 const Product = require("../../models/Product");
 const { createFlexibleRegex } = require("../../utils/categoryMatch");
 const {
@@ -2399,12 +2394,6 @@ exports.getVendors = async (req, res) => {
       filter.businessType = { $regex: new RegExp(businessType, "i") };
     }
 
-    // The app's "All Restaurants" list shows every vendor type except mart and
-    // pharmacy. Admins still get all, and ?businessType=mart or pharmacy still works.
-    if (!filter.businessType && ["user", "customer"].includes(req.user?.role)) {
-      filter.businessType = { $nin: [/^\s*(mart|pharmacy)\s*$/i] };
-    }
-
     // 4. Search by Vendor Name
     if (search && search.trim() !== "") {
       filter.businessName = {
@@ -3495,7 +3484,6 @@ exports.vendorMenu = async (req, res) => {
       vendorDoc,
       productsByCategory,
       activeStorewidePromos,
-      specificDeals,
     ] = await Promise.all([
       // Group Active Campaigns
       Campaign.aggregate([
@@ -3634,9 +3622,6 @@ exports.vendorMenu = async (req, res) => {
           endDate: { $gte: now },
         }).lean(),
       ]).then(([d, c]) => [...d, ...c]),
-
-      // Active deals on specific products
-      Deal.find(activeSpecificDealsQuery(now)).lean(),
     ]);
 
     // 2. Determine Best Active Storewide Discount (If Any)
@@ -3659,12 +3644,7 @@ exports.vendorMenu = async (req, res) => {
       let hasActiveDeal = false;
       let tag = null;
 
-      // A deal on this exact product wins over a storewide deal
-      const specificDeal = getSpecificDealPrice(product, specificDeals);
-
-      if (specificDeal) {
-        ({ discountPrice, hasActiveDeal, tag } = specificDeal);
-      } else if (activeStorewideDeal && maxDiscountPercent > 0) {
+      if (activeStorewideDeal && maxDiscountPercent > 0) {
         const offer = activeStorewideDeal.offerDetails || {};
         const discountType =
           offer.discountType ||
@@ -3860,13 +3840,6 @@ exports.vendorMenuProducts = async (req, res) => {
     const vendorObjectId = new mongoose.Types.ObjectId(vendorId);
     const cleanCategory = categoryName.trim().toLowerCase();
     let products = [];
-    const now = new Date();
-
-    // Adds the deal price to products that have their own active deal
-    const addSpecificDeals = async (list) => {
-      const deals = await Deal.find(activeSpecificDealsQuery(now)).lean();
-      return list.map((p) => ({ ...p, ...getSpecificDealPrice(p, deals) }));
-    };
 
     // Map Special Badges
     const specialTypeMap = {
@@ -3908,7 +3881,6 @@ exports.vendorMenuProducts = async (req, res) => {
           "name description price images isFavourite rating category type",
         )
         .lean();
-      products = await addSpecificDeals(products);
     }
     // 2. Check if Category is a Campaign
     // else if (campaignTypeMap[cleanCategory]) {
@@ -3936,25 +3908,16 @@ exports.vendorMenuProducts = async (req, res) => {
 
     // 2. Check if Category is a Campaign
     else if (campaignTypeMap[cleanCategory]) {
-      const [campaigns, deals] = await Promise.all([
-        Campaign.find({
-          vendorId: vendorObjectId,
-          campaignType: campaignTypeMap[cleanCategory],
-          isActive: true,
-        }).lean(),
-        Deal.find({
-          $or: [{ vendorId: vendorObjectId }, { vendorIds: vendorObjectId }],
-          dealType: campaignTypeMap[cleanCategory],
-          isActive: true,
-          startDate: { $lte: now },
-          endDate: { $gte: now },
-        }).lean(),
-      ]);
+      const campaigns = await Campaign.find({
+        vendorId: vendorObjectId,
+        campaignType: campaignTypeMap[cleanCategory],
+        isActive: true,
+      }).lean();
 
       // Extract all applicable product ObjectIds across campaigns
-      const allProductIds = [...campaigns, ...deals]
-        .flatMap((c) => (c.applicableProducts || []).map(getProductId))
-        .filter(Boolean);
+      const allProductIds = campaigns.flatMap(
+        (c) => c.applicableProducts || [],
+      );
 
       // Fetch product details for all applicable IDs in a single DB query
       const productsList = await Product.find({
@@ -3984,30 +3947,10 @@ exports.vendorMenuProducts = async (req, res) => {
         price: c.offerDetails?.dealPrice || 0,
         applicableCategories: c.applicableCategories || [],
         applicableProducts: (c.applicableProducts || [])
-          .map((item) => productMap[getProductId(item)])
+          .map((id) => productMap[id.toString()])
           .filter(Boolean), // Remove any un-matched or null items
         isCampaign: true,
       }));
-
-      // Deals use the same shape as campaigns
-      products.push(
-        ...deals.map((d) => ({
-          _id: d._id,
-          name: d.dealName,
-          description: d.description,
-          banner: d.dealBanner,
-          dealType: d.dealType,
-          discountType: d.offerDetails?.discountType,
-          discountValue: d.offerDetails?.discountValue,
-          originalPrice: d.offerDetails?.originalPrice || 0,
-          price: d.offerDetails?.dealPrice || 0,
-          applicableCategories: d.applicableCategories || [],
-          applicableProducts: (d.applicableProducts || [])
-            .map((item) => productMap[getProductId(item)])
-            .filter(Boolean),
-          isDeal: true,
-        })),
-      );
     }
     // 3. Check if Category is a Deal
     else if (cleanCategory.includes("deal")) {
@@ -4042,7 +3985,6 @@ exports.vendorMenuProducts = async (req, res) => {
           "name description price images isFavourite rating category type",
         )
         .lean();
-      products = await addSpecificDeals(products);
     }
 
     return res.status(200).json({

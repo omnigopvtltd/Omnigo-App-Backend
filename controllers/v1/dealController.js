@@ -714,7 +714,7 @@ exports.getAllDeals = async (req, res) => {
         .populate("offerDetails.comboItems", "name price image")
         .populate("offerDetails.itemsIncluded.product", "name price image")
         .populate("applicableCategories", "name")
-        .populate("applicableProducts.product", "name price images variations")
+        .populate("applicableProducts", "name price image")
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(limitNum)
@@ -761,7 +761,6 @@ exports.getAllVendorDeals = async (req, res) => {
     } = req.query;
 
     const query = {};
-    const now = new Date();
 
     if (search) {
       query.$or = [
@@ -793,7 +792,7 @@ exports.getAllVendorDeals = async (req, res) => {
         .populate("offerDetails.comboItems", "name price image")
         .populate("offerDetails.itemsIncluded.product", "name price image")
         .populate("applicableCategories", "name")
-        .populate("applicableProducts.product", "name price images variations")
+        .populate("applicableProducts", "name price image")
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(limitNum)
@@ -838,7 +837,7 @@ exports.getDealById = async (req, res) => {
       .populate("offerDetails.comboItems")
       .populate("offerDetails.itemsIncluded.product")
       .populate("applicableCategories")
-      .populate("applicableProducts.product");
+      .populate("applicableProducts");
 
     if (!deal) {
       return res
