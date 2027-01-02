@@ -2441,6 +2441,12 @@ exports.getAllVendors = async (req, res) => {
       filter.businessType = { $regex: new RegExp(type, "i") };
     }
 
+    // The app's "All Restaurants" list shows every vendor type except mart and
+    // pharmacy. Admins still get all, and ?type=mart or pharmacy still works.
+    if (!filter.businessType && ["user", "customer"].includes(req.user?.role)) {
+      filter.businessType = { $nin: [/^\s*(mart|pharmacy)\s*$/i] };
+    }
+
     // 3. Search by Vendor Name
     if (search && search.trim() !== "") {
       filter.businessName = {
