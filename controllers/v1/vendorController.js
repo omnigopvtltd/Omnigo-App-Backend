@@ -21,6 +21,10 @@ const {
   sendNotificationToVendor,
 } = require("../../utils/sendNotification");
 const Campaign = require("../../models/Campaign");
+const {
+  loadLiveOffers,
+  applyOffersToProduct,
+} = require("../../utils/offerPricing");
 const Zone = require("../../models/Zone");
 const { getFirestore } = require("firebase-admin/firestore");
 const { getAuth } = require("firebase-admin/auth");
@@ -3489,7 +3493,7 @@ exports.vendorMenu = async (req, res) => {
       productsByType,
       vendorDoc,
       productsByCategory,
-      activeStorewidePromos,
+      liveOffers,
     ] = await Promise.all([
       // Group Active Campaigns
       Campaign.aggregate([
@@ -3576,6 +3580,10 @@ exports.vendorMenu = async (req, res) => {
                 isAvailable: "$isAvailable",
                 rating: "$rating",
                 category: "$category",
+                subcategory: "$subcategory",
+                vendorId: "$vendorId",
+                discountPrice: "$discountPrice",
+                variations: "$variations",
               },
             },
           },
@@ -3603,86 +3611,22 @@ exports.vendorMenu = async (req, res) => {
                 isAvailable: "$isAvailable",
                 rating: "$rating",
                 category: "$category",
+                subcategory: "$subcategory",
+                vendorId: "$vendorId",
+                discountPrice: "$discountPrice",
+                variations: "$variations",
               },
             },
           },
         },
       ]),
 
-      // 📌 FETCH ACTIVE STORE-WIDE FLASH DEALS & DISCOUNT DEALS ONLY
-      Promise.all([
-        Deal.find({
-          vendorId: vendorObjectId,
-          isActive: true,
-          appliesTo: "all_items",
-          dealType: { $in: ["flash_deal", "discount_deal"] },
-          startDate: { $lte: now },
-          endDate: { $gte: now },
-        }).lean(),
-        Campaign.find({
-          vendorId: vendorObjectId,
-          isActive: true,
-          appliesTo: "all_items",
-          campaignType: { $in: ["flash_deal", "discount_deal"] },
-          startDate: { $lte: now },
-          endDate: { $gte: now },
-        }).lean(),
-      ]).then(([d, c]) => [...d, ...c]),
+      loadLiveOffers(),
     ]);
 
-    // 2. Determine Best Active Storewide Discount (If Any)
-    let activeStorewideDeal = null;
-    let maxDiscountPercent = 0;
-
-    activeStorewidePromos.forEach((promo) => {
-      const offer = promo.offerDetails || {};
-      const val = Number(offer.discountValue || promo.discountValue || 0);
-
-      if (val > maxDiscountPercent) {
-        maxDiscountPercent = val;
-        activeStorewideDeal = promo;
-      }
-    });
-
-    // Helper: Enrich product card ONLY if storewide deal is active
-    const applyStorewideDeal = (product) => {
-      let discountPrice = product.price;
-      let hasActiveDeal = false;
-      let tag = null;
-
-      if (activeStorewideDeal && maxDiscountPercent > 0) {
-        const offer = activeStorewideDeal.offerDetails || {};
-        const discountType =
-          offer.discountType ||
-          activeStorewideDeal.discountType ||
-          "percentage";
-        const maxCap = Number(offer.maxDiscountAmount || 0);
-
-        if (discountType === "percentage") {
-          let calculatedDiscount = (product.price * maxDiscountPercent) / 100;
-          if (maxCap > 0)
-            calculatedDiscount = Math.min(calculatedDiscount, maxCap);
-
-          discountPrice = Math.max(
-            0,
-            Math.round(product.price - calculatedDiscount),
-          );
-          tag = `${maxDiscountPercent}% OFF`;
-          hasActiveDeal = true;
-        } else if (
-          discountType === "fixed_amount" ||
-          discountType === "fixed"
-        ) {
-          const fixVal = Number(
-            offer.discountValue || activeStorewideDeal.discountValue || 0,
-          );
-          if (fixVal > 0) {
-            discountPrice = Math.max(0, product.price - fixVal);
-            tag = `Rs. ${fixVal} OFF`;
-            hasActiveDeal = true;
-          }
-        }
-      }
+    // 2. Price each product card with the live offers
+    const applyOffers = (product) => {
+      const dealData = applyOffersToProduct(product, liveOffers);
 
       // Short & Clean Item JSON Output
       return {
@@ -3690,9 +3634,10 @@ exports.vendorMenu = async (req, res) => {
         name: product.name,
         description: product.description || "",
         price: product.price,
-        discountPrice,
-        hasActiveDeal,
-        tag,
+        discountPrice: dealData.discountPrice,
+        hasActiveDeal: dealData.hasActiveDeal,
+        hasVariationDeal: dealData.hasVariationDeal,
+        tag: dealData.tag,
         images: product.images || [],
         isFavourite: Boolean(product.isFavourite),
         isAvailable: Boolean(product.isAvailable),
@@ -3709,14 +3654,14 @@ exports.vendorMenu = async (req, res) => {
 
     const productTypeMap = {};
     productsByType.forEach(
-      (p) => (productTypeMap[p._id] = p.items.map(applyStorewideDeal)),
+      (p) => (productTypeMap[p._id] = p.items.map(applyOffers)),
     );
 
     const categoryProductMap = {};
     productsByCategory.forEach((c) => {
       if (c._id) {
         categoryProductMap[c._id.toString()] =
-          c.products.map(applyStorewideDeal);
+          c.products.map(applyOffers);
       }
     });
 

@@ -277,6 +277,12 @@ const orderSchema = new mongoose.Schema(
         ],
 
         price: Number,
+        originalPrice: Number,
+        appliedOffer: {
+          offerId: mongoose.Schema.Types.ObjectId,
+          name: String,
+          tag: String,
+        },
         quantity: Number,
 
         total: Number,

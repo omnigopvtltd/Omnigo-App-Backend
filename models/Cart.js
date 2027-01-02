@@ -113,6 +113,14 @@ const cartSchema = new mongoose.Schema(
             price: { type: Number, default: 0 },
           },
         ],
+        // Set when a deal decided the price, so it is checked again later
+        offerPriced: { type: Boolean, default: false },
+        appliedOffer: {
+          offerId: mongoose.Schema.Types.ObjectId,
+          name: String,
+          tag: String,
+        },
+        selectionKey: String,
         serving: { type: String, default: "full" },
         isVeg: { type: Boolean, default: false },
         isAvailable: { type: Boolean, default: false },

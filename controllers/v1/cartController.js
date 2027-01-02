@@ -6,6 +6,12 @@ const Product = require("../../models/Product");
 const Deal = require("../../models/Deal");
 const Campaign = require("../../models/Campaign");
 const mongoose = require("mongoose");
+const {
+  repriceItems,
+  selectionKey,
+  withOptions,
+  OfferError,
+} = require("../../utils/offerPricing");
 
 
 exports.addToCart = async (req, res) => {
@@ -105,9 +111,7 @@ exports.addToCart = async (req, res) => {
       const incomingAddOns = Array.isArray(newItem.addOns)
         ? newItem.addOns
         : [];
-      const incomingVariations = Array.isArray(newItem.variations)
-        ? newItem.variations
-        : [];
+      const incomingVariations = withOptions(newItem.variations);
 
       // Serving
       const incomingServing = newItem.serving;
@@ -142,6 +146,8 @@ exports.addToCart = async (req, res) => {
 
       //   );
       // });
+
+      const incomingKey = selectionKey(incomingVariations, incomingAddOns);
 
       // Helper function to compare addOns arrays (order independent deep comparison)
       const areAddOnsEqual = (addOns1 = [], addOns2 = []) => {
@@ -179,6 +185,11 @@ exports.addToCart = async (req, res) => {
         // 2. Check Serving (e.g., "full")
         const isServingSame = items?.serving ? item.serving === incomingServing : item.serving;
         if (!isServingSame) return false;
+
+        // Same variations and add-ons: one line. Older lines have no key.
+        if (item.selectionKey !== undefined) {
+          return item.selectionKey === incomingKey;
+        }
 
         // 3. Check Variation Name (e.g., "Small")
         // Hum dekh rahe hain ke pehle wale item ka variation name aur naye wale ka naam same hai ya nahi
@@ -264,6 +275,7 @@ exports.addToCart = async (req, res) => {
           quantity: qty,
           variations: incomingVariations,
           addOns: incomingAddOns,
+          selectionKey: incomingKey,
           serving: newItem.serving || "full",
           isVeg: newItem.isVeg ?? matchedEntity.isVeg ?? false,
           total: lineItemTotal,
@@ -273,6 +285,8 @@ exports.addToCart = async (req, res) => {
       }
     }
 
+    // Deals decide the price here, whatever price the app sent
+    await repriceItems(cart.items, { strict: true });
     await cart.save();
 
     // 4. Socket Notification
@@ -287,6 +301,9 @@ exports.addToCart = async (req, res) => {
       cart,
     });
   } catch (err) {
+    if (err instanceof OfferError) {
+      return res.status(400).json({ success: false, msg: err.message });
+    }
     console.error("ADD TO CART ERROR:", err);
     return res.status(500).json({
       success: false,
@@ -298,21 +315,25 @@ exports.addToCart = async (req, res) => {
 // ================= GET CART =================
 exports.getCart = async (req, res) => {
   try {
-    let cart = await Cart.findOne({ userId: req.user.id }).lean();
+    const cartDoc = await Cart.findOne({ userId: req.user.id });
 
-    if (!cart) {
+    if (!cartDoc) {
       return res.status(200).json({
         success: true,
         cart: { items: [], grandTotal: 0 },
       });
     }
 
+    // A deal may have started, changed or ended since the items were added
+    await repriceItems(cartDoc.items);
+    if (cartDoc.isModified()) await cartDoc.save();
+    const cart = cartDoc.toObject();
+
     // Calculate overall Cart Grand Total dynamically for frontend ease
     const grandTotal = cart.items.reduce(
       (sum, item) => sum + (Number(item.total) || 0),
       0,
     );
-    const updatedCart = { ...cart, grandTotal };
     return res.status(200).json({
       success: true,
       cart: {
@@ -354,10 +375,12 @@ exports.updateCart = async (req, res) => {
       });
     }
 
-    const item = cart.items.find(
-      (item) =>
-        item.productId && item.productId.toString() === productId.toString(),
-    );
+    // The cart line's own _id picks one variation; a product id picks the first
+    const item =
+      cart.items.find((i) => i._id.toString() === productId.toString()) ||
+      cart.items.find(
+        (i) => i.productId && i.productId.toString() === productId.toString(),
+      );
 
     if (!item) {
       return res.status(404).json({
@@ -370,8 +393,11 @@ exports.updateCart = async (req, res) => {
 
     if (newQty <= 0) {
       // Quantity 0 ya us se kam hone par item remove kar dein
-      cart.items = cart.items.filter(
-        (i) => i.productId && i.productId.toString() !== productId.toString(),
+      const byLine = item._id.toString() === productId.toString();
+      cart.items = cart.items.filter((i) =>
+        byLine
+          ? i._id.toString() !== productId.toString()
+          : i.productId && i.productId.toString() !== productId.toString(),
       );
     } else {
       // 1. Quantity update karein
@@ -395,6 +421,7 @@ exports.updateCart = async (req, res) => {
         (Number(item.price || 0)) * newQty;
     }
 
+    await repriceItems(cart.items);
     await cart.save();
 
     // Socket Event Emit (Ensured room format consistency `user:${req.user.id}`)
@@ -565,8 +592,9 @@ exports.bulkAddToCart = async (req, res) => {
           quantity,
           category: product.category,
           image: product.image || product.images[0],
-          variations: product.variations,
-          addOns: product.addOns,
+          // Only what was chosen, not everything the product offers
+          variations: withOptions(item.variations),
+          addOns: Array.isArray(item.addOns) ? item.addOns : [],
           serving: product.serving,
           isVeg: product.isVeg,
           description: product.description,
@@ -574,6 +602,7 @@ exports.bulkAddToCart = async (req, res) => {
       }
     }
 
+    await repriceItems(cart.items);
     await cart.save();
 
     io.to(`user_${req.user.id}`).emit("cart_updated", cart);

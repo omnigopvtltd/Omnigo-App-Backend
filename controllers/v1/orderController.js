@@ -17,6 +17,7 @@ const { default: mongoose } = require("mongoose");
 const VendorBranch = require("../../models/VendorBranch");
 const Deal = require("../../models/Deal");
 const Campaign = require("../../models/Campaign");
+const { repriceItems, settleOrderTotals } = require("../../utils/offerPricing");
 const locationService = require("../../services/locationService");
 
 exports.reverseGeocode = async (req, res) => {
@@ -386,6 +387,8 @@ exports.calculateDeliveryFee = async (req, res) => {
         .status(404)
         .json({ success: false, message: "Cart nahi mila" });
     }
+    await repriceItems(cartItems.items);
+    if (cartItems.isModified()) await cartItems.save();
     console.log(cartItems);
 
     let subtotal = 0;
@@ -560,7 +563,6 @@ exports.createOrder = async (req, res) => {
       address,
       addressId,
       countedStops,
-      subTotal,
       isSurgeApplied,
       surgePercentage,
       surgeAmount,
@@ -571,13 +573,10 @@ exports.createOrder = async (req, res) => {
       deliveryFee,
       distanceKm,
       estimatedTime,
-      taxAmountOfUser,
       salesAndServiceTaxForUser,
       salesAndServiceTaxForRider,
-      deliveryFeeWithTax,
       taxAmountOfRider,
       riderAmount,
-      totalAmount,
       routingMetrics,
     } = req.body;
 
@@ -605,6 +604,10 @@ exports.createOrder = async (req, res) => {
       });
     }
 
+    // Where a deal set the price, the cart is right and the app's totals follow
+    const { subTotal, taxAmountOfUser, deliveryFeeWithTax, totalAmount } =
+      settleOrderTotals(cart.items, req.body);
+
     // Process items & subtotal from Cart
     let subtotal = 0;
     const formattedItems = cart.items.map((item) => {
@@ -623,6 +626,8 @@ exports.createOrder = async (req, res) => {
         variations: item.variations,
         addOns: item.addOns,
         price,
+        originalPrice: item.originalPrice,
+        appliedOffer: item.appliedOffer,
         quantity,
         total,
       };
@@ -2863,9 +2868,13 @@ exports.reorder = async (req, res) => {
         .json({ success: false, message: "Order has no items to reorder" });
     }
 
+    // A past deal may be over, or a new one may apply
+    const oldItems = oldOrder.toObject().items;
+    await repriceItems(oldItems);
+
     // Process items & subtotal with all necessary fields (variations, addOns, orderFrom, etc.)
     let subtotal = 0;
-    const formattedItems = oldOrder.items.map((item) => {
+    const formattedItems = oldItems.map((item) => {
       const price = Number(item.price) || 0;
       const quantity = Number(item.quantity) || 1;
       const total = price * quantity;
@@ -2884,6 +2893,7 @@ exports.reorder = async (req, res) => {
         price,
         discountPrice: item.discountPrice || 0,
         originalPrice: item.originalPrice || 0,
+        appliedOffer: item.appliedOffer,
         quantity,
         total,
       };

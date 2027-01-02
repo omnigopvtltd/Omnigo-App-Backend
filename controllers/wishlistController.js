@@ -139,150 +139,11 @@ const Campaign = require("../models/Campaign");
 const Order = require("../models/Order");
 const mongoose = require("mongoose");
 const Deal = require("../models/Deal");
-const { offerAppliesToVendor } = require("../utils/offerScope");
+const {
+  loadLiveOffers,
+  applyOffersToProduct,
+} = require("../utils/offerPricing");
 
-// Helper: Evaluates Best Deal for a given product
-const applyUniversalDealToProduct = async (productObj, activePromos = []) => {
-  const prodVendorId = productObj.vendorId?._id
-    ? productObj.vendorId._id.toString()
-    : productObj.vendorId
-      ? productObj.vendorId.toString()
-      : null;
-
-  const prodIdStr = productObj._id ? productObj._id.toString() : null;
-  const prodCatStr = (productObj.category?.name || productObj.category || "")
-    .toString()
-    .toLowerCase();
-
-  if (!prodVendorId || !activePromos.length) {
-    return {
-      discountPrice: productObj.discountPrice || 0,
-      hasActiveDeal: false,
-      tag: null,
-    };
-  }
-
-  // 1. Filter deals applicable to this vendor
-  const vendorPromos = activePromos.filter((promo) =>
-    offerAppliesToVendor(promo, prodVendorId),
-  );
-
-  // 2. Separate matching deals by precedence scope
-  const itemSpecificPromos = [];
-  const categoryPromos = [];
-  const storeWidePromos = [];
-
-  for (const promo of vendorPromos) {
-    const appliesTo = promo.appliesTo || "all_items";
-
-    // B. Category Match
-    if (appliesTo === "category") {
-      const catList = promo.applicableCategories || [];
-
-      const matchResults = await Promise.all(
-        catList.map(async (cat) => {
-          let catDoc =
-            cat && (cat.name || cat.categoryName || cat.slug) ? cat : null;
-
-          if (!catDoc) {
-            catDoc = await FoodCategories.findById(cat._id || cat).lean();
-          }
-
-          if (!catDoc) return false;
-
-          const catName = (
-            catDoc.name ||
-            catDoc.categoryName ||
-            catDoc.slug ||
-            catDoc.categorySlug ||
-            ""
-          )
-            .toString()
-            .trim()
-            .toLowerCase();
-
-          return catName === prodCatStr.trim().toLowerCase();
-        }),
-      );
-
-      console.log("Matched Results ", matchResults);
-      const isMatched = matchResults.some(Boolean);
-      console.log(isMatched);
-      if (isMatched) {
-        console.log("CATEGORY PROMO MATCHED:", promo);
-        categoryPromos.push(promo);
-      }
-    }
-    // C. Storewide Match
-    else if (appliesTo === "all_items") {
-      storeWidePromos.push(promo);
-    }
-  }
-
-  // 📌 GOLDEN PRECEDENCE RULE: Item > Category > Storewide
-  let candidatePromos = [];
-  if (itemSpecificPromos.length > 0) {
-    candidatePromos = itemSpecificPromos;
-  } else if (categoryPromos.length > 0) {
-    console.log(
-      "CATEGORY PROMOS FOUND:",
-      categoryPromos.map((p) => p._id),
-    );
-    candidatePromos = categoryPromos;
-  } else {
-    candidatePromos = storeWidePromos;
-  }
-
-  // 3. Calculate Best Discount from Eligible Candidates
-  let bestDiscountPrice = productObj.price;
-  let hasActiveDeal = false;
-  let dealTag = null;
-
-console.log("Candidate Promos for Product", productObj._id, candidatePromos, candidatePromos.map((p) => p._id));
-  candidatePromos.forEach((promo) => {
-    const offer = promo.offerDetails || {};
-    const discountType =
-      offer.discountType || promo.discountType || "percentage";
-    const discountVal = Number(
-      offer.discountValue !== undefined
-        ? offer.discountValue
-        : promo.discountValue || 0,
-    );
-    const maxCap = Number(offer.maxDiscountAmount || 0);
-
-    let calculatedPrice = productObj.price;
-    let tagString = null;
-
-    if (offer.offerType === "special_price" && offer.dealPrice > 0) {
-      calculatedPrice = offer.dealPrice;
-      tagString = `Rs. ${offer.dealPrice} SPECIAL`;
-    } else if (discountType === "percentage" && discountVal > 0) {
-      let rawDiscount = (productObj.price * discountVal) / 100;
-      if (maxCap > 0) rawDiscount = Math.min(rawDiscount, maxCap);
-      calculatedPrice = Math.max(0, Math.round(productObj.price - rawDiscount));
-      tagString = `${discountVal}% OFF`;
-    } else if (
-      (discountType === "fixed_amount" || discountType === "fixed") &&
-      discountVal > 0
-    ) {
-      calculatedPrice = Math.max(0, productObj.price - discountVal);
-      tagString = `Rs. ${discountVal} OFF`;
-    }
-
-    if (calculatedPrice < bestDiscountPrice) {
-      bestDiscountPrice = calculatedPrice;
-      hasActiveDeal = true;
-      dealTag = tagString || promo.dealName || promo.campaignName || "DEAL";
-    }
-  });
-
-  console.log("Best Deal for Product", productObj._id, bestDiscountPrice, hasActiveDeal, dealTag);
-  return {
-    discountPrice: bestDiscountPrice,
-    hasActiveDeal,
-    tag: dealTag,
-  };
-};
 
 
 // Helper to get Model dynamically based on target type
@@ -398,44 +259,21 @@ exports.getFavorites = async (req, res) => {
 
     // Agar type 'product' hai to deals, campaigns aur vendor details bhi attach karein
     if (normalizedType === "product" || normalizedType === "products") {
-      const now = new Date();
       const vendorIds = [
         ...new Set(
           rawFavorites.map((p) => p.vendorId?.toString()).filter(Boolean),
         ),
       ];
 
-      const [vendors, activeDeals, activeCampaigns] = await Promise.all([
+      const [vendors, activePromos] = await Promise.all([
         vendorIds.length
           ? Vendor.find({ _id: { $in: vendorIds } })
               .select("_id businessName logo")
               .lean()
           : [],
-
-        Deal.find({
-          isActive: true,
-          appliesTo: { $in: ["all_items", "category"] },
-          $or: [
-            { startDate: { $lte: now }, endDate: { $gte: now } },
-            { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
-          ],
-        })
-          .populate("applicableCategories", "name")
-          .lean(),
-
-        Campaign.find({
-          isActive: true,
-          appliesTo: { $in: ["all_items", "category"] },
-          $or: [
-            { startDate: { $lte: now }, endDate: { $gte: now } },
-            { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
-          ],
-        })
-          .populate("applicableCategories", "name")
-          .lean(),
+      loadLiveOffers(),
       ]);
 
-      const activePromos = [...activeDeals, ...activeCampaigns];
       const vendorMap = new Map(vendors.map((v) => [v._id.toString(), v]));
 
       favorites = await Promise.all(
@@ -444,7 +282,7 @@ exports.getFavorites = async (req, res) => {
             ? vendorMap.get(product.vendorId.toString())
             : null;
 
-          const dealData = await applyUniversalDealToProduct(
+          const dealData = applyOffersToProduct(
             product,
             activePromos,
           );
@@ -458,6 +296,8 @@ exports.getFavorites = async (req, res) => {
                 ? dealData.discountPrice
                 : product.discountPrice || 0,
             hasActiveDeal: dealData.hasActiveDeal,
+            hasVariationDeal: dealData.hasVariationDeal,
+            variations: dealData.variations,
             tag: dealData.tag,
             isFavorite: true,
             isFavourite: true,
@@ -501,40 +341,17 @@ exports.getFavorites = async (req, res) => {
 exports.getAllFavorites = async (req, res) => {
   try {
     const userId = req.user.id || req.user._id;
-    const now = new Date();
 
     // 1. Fetch favorites & active deals/campaigns in parallel
-    const [products, vendors, campaigns, deals, activeDeals, activeCampaigns] =
+    const [products, vendors, campaigns, deals, activePromos] =
       await Promise.all([
         Product.find({ likes: userId }).lean(),
         Vendor.find({ likes: userId }).lean(),
         Campaign.find({ likes: userId }).lean(),
         Deal.find({ likes: userId }).lean(),
-
-        Deal.find({
-          isActive: true,
-          appliesTo: { $in: ["all_items", "category"] },
-          $or: [
-            { startDate: { $lte: now }, endDate: { $gte: now } },
-            { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
-          ],
-        })
-          .populate("applicableCategories", "name")
-          .lean(),
-
-        Campaign.find({
-          isActive: true,
-          appliesTo: { $in: ["all_items", "category"] },
-          $or: [
-            { startDate: { $lte: now }, endDate: { $gte: now } },
-            { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
-          ],
-        })
-          .populate("applicableCategories", "name")
-          .lean(),
+      loadLiveOffers(),
       ]);
 
-    const activePromos = [...activeDeals, ...activeCampaigns];
 
     // 2. Fetch product vendors (if products exist)
     const productVendorIds = [
@@ -556,7 +373,7 @@ exports.getAllFavorites = async (req, res) => {
           ? vendorMap.get(product.vendorId.toString())
           : null;
 
-        const dealData = await applyUniversalDealToProduct(
+        const dealData = applyOffersToProduct(
           product,
           activePromos,
         );
@@ -570,6 +387,8 @@ exports.getAllFavorites = async (req, res) => {
               ? dealData.discountPrice
               : product.discountPrice || 0,
           hasActiveDeal: dealData.hasActiveDeal,
+          hasVariationDeal: dealData.hasVariationDeal,
+          variations: dealData.variations,
           tag: dealData.tag,
           isFavorite: true,
           isFavourite: true,

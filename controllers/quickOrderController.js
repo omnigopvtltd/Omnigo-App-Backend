@@ -428,6 +428,7 @@ const { isValidObjectId } = require("mongoose");
 const { parseOrder, localTextParse } = require("../utils/geminiHelper");
 const { searchCandidates, searchProducts, explainMatch, catalogStats, waitlistKey, entryFromDoc, firstImage, ACTIVE_FILTER } = require("../utils/productMatcher");
 const { priceSelection, PricingError, lineTotal, sumTotals, clampQty, lineKey } = require("../utils/pricing");
+const { repriceItems } = require("../utils/offerPricing");
 
 // const DELIVERY_FEE = Number(process.env.DELIVERY_FEE || 200);               // PKR
 const CATEGORIES = ["food", "mart", "pharmacy", "grocery", "medicine"];
@@ -707,7 +708,7 @@ function toCartItem(it, doc, priced) {
   return {
     productId: doc._id, name: doc.name, orderFrom: mapped !== "other" ? mapped : "fast-food", image: firstImage(doc),
     category: doc.category, subcategory: doc.subcategory || "", weight: doc.weight || "",
-    variations: priced.selectedVariations, addOns: priced.selectedAddOns,
+    variations: priced.selectedVariations.map((v) => ({ ...v, options: [{ name: v.option, price: v.price }] })), addOns: priced.selectedAddOns,
     price: priced.unit, 
     total: computedTotal,                                              // ek piece ki qeemat (variation + add-ons shamil)
     quantity: it.quantity, vendorId: doc.vendorId || null, source: "QUICK_ORDER",
@@ -752,6 +753,7 @@ exports.addToCart = async (req, res) => {
       if (existing) { existing.quantity = (Number(existing.quantity) || 0) + item.quantity; existing.price = item.price; existing.total = Number((existing.price * existing.quantity).toFixed(2)); }
       else cart.items.push(item);
     }
+    await repriceItems(cart.items);                                 // live deals ki qeemat
     await cart.save();
 
     for (const { it, priced } of lines) {                           // slip ko bhi taaza qeemat par
