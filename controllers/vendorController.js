@@ -2399,12 +2399,10 @@ exports.getVendors = async (req, res) => {
       filter.businessType = { $regex: new RegExp(businessType, "i") };
     }
 
-    // The app's "All Restaurants" list only shows fast food, bakery, home chef
-    // and food vendors. Admins still get every vendor, and ?businessType=mart or pharmacy still works.
+    // The app's "All Restaurants" list shows every vendor type except mart and
+    // pharmacy. Admins still get all, and ?businessType=mart or pharmacy still works.
     if (!filter.businessType && ["user", "customer"].includes(req.user?.role)) {
-      filter.businessType = {
-        $regex: /fast[\s_-]*food|bakery|home[\s_-]*chef|^\s*food\s*$/i,
-      };
+      filter.businessType = { $nin: [/^\s*(mart|pharmacy)\s*$/i] };
     }
 
     // 4. Search by Vendor Name
