@@ -852,6 +852,14 @@ exports.socialLogin = async (req, res) => {
     } = req.body;
 
 
+    // The role comes from the caller, so it must never grant admin access
+    if (["admin", "superadmin"].includes(role)) {
+      return res.status(403).json({
+        success: false,
+        message: "Admins must log in with email and password",
+      });
+    }
+
     if (!idToken) {
       return res.status(400).json({
         success: false,

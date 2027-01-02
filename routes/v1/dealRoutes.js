@@ -76,15 +76,18 @@ const {
 } = require("../../controllers/v1/dealController");
 const upload = require("../../middleware/upload");
 
+// Customers and vendors can read offers; only admins can change them
+const adminOnly = [auth, role("admin", "superadmin")];
+
 // Get dynamic form configuration
 router.get("/form-config", getDealFormConfig);
 
 // Other Deal routes
-router.post("/", upload.diskUpload.single("dealBanner"), createDeal);
+router.post("/", adminOnly, upload.diskUpload.single("dealBanner"), createDeal);
 router.get("/", getAllDeals);
-router.put("/:id", upload.diskUpload.single("dealBanner"), updateDeal);
-router.patch("/:id", toggleDealAvailability); // New route for toggling status
-router.delete("/delete/:id", deleteDeal);
+router.put("/:id", adminOnly, upload.diskUpload.single("dealBanner"), updateDeal);
+router.patch("/:id", adminOnly, toggleDealAvailability); // New route for toggling status
+router.delete("/delete/:id", adminOnly, deleteDeal);
 
 router.get("/vendor/:vendorId", getAllVendorDeals);
 router.get("/:id", getDealById);
