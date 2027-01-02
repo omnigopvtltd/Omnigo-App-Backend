@@ -139,7 +139,6 @@ const Campaign = require("../models/Campaign");
 const Order = require("../models/Order");
 const mongoose = require("mongoose");
 const Deal = require("../models/Deal");
-const { isSpecificDealForProduct } = require("../utils/specificDeals");
 
 // Helper: Evaluates Best Deal for a given product
 const applyUniversalDealToProduct = async (productObj, activePromos = []) => {
@@ -181,12 +180,8 @@ const applyUniversalDealToProduct = async (productObj, activePromos = []) => {
   for (const promo of vendorPromos) {
     const appliesTo = promo.appliesTo || "all_items";
 
-    // A. Specific Product Match
-    if (isSpecificDealForProduct(promo, prodIdStr)) {
-      itemSpecificPromos.push(promo);
-    }
     // B. Category Match
-    else if (appliesTo === "category") {
+    if (appliesTo === "category") {
       const catList = promo.applicableCategories || [];
 
       const matchResults = await Promise.all(
@@ -424,7 +419,7 @@ exports.getFavorites = async (req, res) => {
 
         Deal.find({
           isActive: true,
-          appliesTo: { $in: ["all_items", "category", "specific_items"] },
+          appliesTo: { $in: ["all_items", "category"] },
           $or: [
             { startDate: { $lte: now }, endDate: { $gte: now } },
             { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
@@ -523,7 +518,7 @@ exports.getAllFavorites = async (req, res) => {
 
         Deal.find({
           isActive: true,
-          appliesTo: { $in: ["all_items", "category", "specific_items"] },
+          appliesTo: { $in: ["all_items", "category"] },
           $or: [
             { startDate: { $lte: now }, endDate: { $gte: now } },
             { startDateTime: { $lte: now }, endDateTime: { $gte: now } },

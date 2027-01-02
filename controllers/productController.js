@@ -14,7 +14,6 @@ const {
   createFlexibleRegex,
   getCandidateSlugs,
 } = require("../utils/categoryMatch");
-const { isSpecificDealForProduct } = require("../utils/specificDeals");
 
 // Helper: Evaluates Best Deal for a given product
 const applyUniversalDealToProduct = async (productObj, activePromos = []) => {
@@ -56,12 +55,8 @@ const applyUniversalDealToProduct = async (productObj, activePromos = []) => {
   for (const promo of vendorPromos) {
     const appliesTo = promo.appliesTo || "all_items";
 
-    // A. Specific Product Match
-    if (isSpecificDealForProduct(promo, prodIdStr)) {
-      itemSpecificPromos.push(promo);
-    }
     // B. Category Match
-    else if (appliesTo === "category") {
+    if (appliesTo === "category") {
       const catList = promo.applicableCategories || [];
 
       const matchResults = await Promise.all(
@@ -179,7 +174,6 @@ const applyUniversalDealToProduct = async (productObj, activePromos = []) => {
     tag: dealTag,
   };
 };
-exports.applyUniversalDealToProduct = applyUniversalDealToProduct;
 
 
 // Helper: Validate category-subcategory relationship against FoodCategories
@@ -1214,7 +1208,7 @@ exports.getProductsByCategory = async (req, res) => {
 
       Deal.find({
         isActive: true,
-        appliesTo: { $in: ["all_items", "category", "specific_items"] },
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
           { startDate: { $lte: now }, endDate: { $gte: now } },
           { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
@@ -1343,14 +1337,12 @@ exports.getProductsByType = async (req, res) => {
       .sort(sort)
       .skip(skip)
       .limit(limitNum);
-    const total = await Product.countDocuments(query);
-    const totalPages = Math.ceil(total / limitNum) || 1;
 
     // 2. Fetch ALL Active Deals & Campaigns
     const [activeDeals, activeCampaigns] = await Promise.all([
       Deal.find({
         isActive: true,
-        appliesTo: { $in: ["all_items", "category", "specific_items"] },
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
           { startDate: { $lte: now }, endDate: { $gte: now } },
           { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
@@ -1374,7 +1366,7 @@ exports.getProductsByType = async (req, res) => {
     const activePromos = [...activeDeals, ...activeCampaigns];
 
     // 3. Map through products
-    const formattedProducts = (await Promise.all(
+    const formattedProducts = await Promise.all(
       products.map(async (productDoc) => {
         const product =
           typeof productDoc.toObject === "function"
@@ -1412,7 +1404,7 @@ exports.getProductsByType = async (req, res) => {
           },
         };
       }),
-    )).filter(Boolean);
+    ).filter(Boolean);
 
     return res.status(200).json({
       success: true,
@@ -1558,7 +1550,7 @@ exports.getProductsByVendorCategories = async (req, res) => {
 
       Deal.find({
         isActive: true,
-        appliesTo: { $in: ["all_items", "category", "specific_items"] },
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
           { startDate: { $lte: now }, endDate: { $gte: now } },
           { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
@@ -1801,7 +1793,7 @@ exports.getProductsByVendorSubcategories = async (req, res) => {
 
       Deal.find({
         isActive: true,
-        appliesTo: { $in: ["all_items", "category", "specific_items"] },
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
           { startDate: { $lte: now }, endDate: { $gte: now } },
           { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
@@ -1908,13 +1900,12 @@ exports.getProductsByVendorTypes = async (req, res) => {
       });
     }
 
-    const now = new Date();
     const query = {};
 
     if (type.toLowerCase()) query.type = type.toLowerCase();
 
     const products = await Product.find({ vendorId, ...query }).select(
-      "name images weight price description category vendorId",
+      "name images weight price description",
     );
 
     const vendorIds = products.map((p) => p.vendorId).filter(Boolean);
@@ -1925,7 +1916,7 @@ exports.getProductsByVendorTypes = async (req, res) => {
 
       Deal.find({
         isActive: true,
-        appliesTo: { $in: ["all_items", "category", "specific_items"] },
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
           { startDate: { $lte: now }, endDate: { $gte: now } },
           { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
@@ -2078,7 +2069,7 @@ exports.getProductById = async (req, res) => {
     const [activeDeals, activeCampaigns] = await Promise.all([
       Deal.find({
         isActive: true,
-        appliesTo: { $in: ["all_items", "category", "specific_items"] },
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
           { startDate: { $lte: now }, endDate: { $gte: now } },
           { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
@@ -2185,7 +2176,7 @@ exports.getProductDetails = async (req, res) => {
     const [activeDeals, activeCampaigns] = await Promise.all([
       Deal.find({
         isActive: true,
-        appliesTo: { $in: ["all_items", "category", "specific_items"] },
+        appliesTo: { $in: ["all_items", "category"] },
         $or: [
           { startDate: { $lte: now }, endDate: { $gte: now } },
           { startDateTime: { $lte: now }, endDateTime: { $gte: now } },
